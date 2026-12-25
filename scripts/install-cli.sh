@@ -7,12 +7,12 @@
 # verifies, and installs to $INSTALL_DIR (default /usr/local/bin).
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/zyvorai/rivora/main/scripts/install-cli.sh | bash
-#   ./install-cli.sh --version v0.3.0 --install-dir ~/bin
+#   curl -fsSL https://raw.githubusercontent.com/zyvorai/zyvor-rivora/main/scripts/install-cli.sh | bash
+#   ./install-cli.sh --version v0.1.0 --install-dir ~/bin
 # ─────────────────────────────────────────────────────────────
 set -euo pipefail
 
-REPO="zyvorai/rivora"
+REPO="zyvorai/zyvor-rivora"
 VERSION=""
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 
