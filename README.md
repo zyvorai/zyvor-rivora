@@ -2,6 +2,8 @@
 
 <img src="docs/assets/hero.svg" width="100%" alt="Rivora: Layer-4 load balancing in XDP, on bare metal or Kubernetes, with any CNI.">
 
+<p align="center"><b>A <code>type: LoadBalancer</code> for bare metal and Kubernetes that does its forwarding in the kernel.</b></p>
+
 [![CI](https://github.com/zyvorai/zyvor-rivora/actions/workflows/ci.yml/badge.svg)](https://github.com/zyvorai/zyvor-rivora/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/zyvorai/zyvor-rivora?label=release&color=0071e3)](https://github.com/zyvorai/zyvor-rivora/releases)
 [![License: Zyvor Production Licence v2.0](https://img.shields.io/badge/license-Zyvor_Production_Licence_v2.0-0071e3)](LICENSE)
@@ -33,14 +35,50 @@ The API listens on `127.0.0.1:9870`, unauthenticated and plain HTTP, until you c
 
 ## What you get
 
-| Feature | What it does |
-|---|---|
-| **Three forwarding modes** | Full-NAT, L2 direct return and L3 direct return over IP-in-IP or GRE. |
-| **IPv4 and IPv6** | TCP and UDP, fragments, VLAN tags and path-MTU errors. |
-| **Weighted Maglev** | Consistent hashing with draining, stickiness and SYN rate limiting. |
-| **Kubernetes** | `type: LoadBalancer`, address pools, ARP and NDP announcement and Gateway API L4 routes. |
-| **BGP and BFD** | Active/active ECMP with health-gated host routes. |
-| **Operable** | Reload without restart, restart adoption, Prometheus metrics, audit trail and a web console. |
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Three forwarding modes**<br>
+Full-NAT, L2 direct return and L3 direct return over IP-in-IP or GRE.
+
+</td>
+<td width="50%" valign="top">
+
+**IPv4 and IPv6**<br>
+TCP and UDP, fragments, VLAN tags and path-MTU errors.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**Weighted Maglev**<br>
+Consistent hashing with draining, stickiness and SYN rate limiting.
+
+</td>
+<td width="50%" valign="top">
+
+**Kubernetes**<br>
+`type: LoadBalancer`, address pools, ARP and NDP announcement and Gateway API L4 routes.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**BGP and BFD**<br>
+Active/active ECMP with health-gated host routes.
+
+</td>
+<td width="50%" valign="top">
+
+**Operable**<br>
+Reload without restart, restart adoption, Prometheus metrics, audit trail and a web console.
+
+</td>
+</tr>
+</table>
 
 No L7 routing, by design. In Kubernetes only full-NAT is supported.
 
