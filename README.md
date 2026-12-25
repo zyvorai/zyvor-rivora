@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/social/rivora-banner-dark.png">
-  <img src="docs/social/rivora-banner-light.png" width="840" alt="Rivora: Layer-4 load balancing in XDP, on bare metal or Kubernetes, with any CNI.">
-</picture>
+<img src="docs/assets/hero.svg" width="100%" alt="Rivora: Layer-4 load balancing in XDP, on bare metal or Kubernetes, with any CNI.">
 
 [![CI](https://github.com/zyvorai/zyvor-rivora/actions/workflows/ci.yml/badge.svg)](https://github.com/zyvorai/zyvor-rivora/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/zyvorai/zyvor-rivora?label=release&color=0071e3)](https://github.com/zyvorai/zyvor-rivora/releases)
