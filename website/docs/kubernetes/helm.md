@@ -18,6 +18,10 @@ It installs:
 
 ## Install
 
+The newest published images are `0.1.0`. The `rivora` CLI from the v0.1.0 release carries a chart that asks for
+`0.3.0`, which is not published: with that binary, add
+`--set image.rivorad.tag=0.1.0 --set image.controller.tag=0.1.0`, or use a checkout.
+
 ```sh
 helm install rivora deploy/helm/rivora \
   --namespace rivora-system --create-namespace \
