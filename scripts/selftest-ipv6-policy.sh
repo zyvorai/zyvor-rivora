@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+# Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 # SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 # ============================================================================
 # selftest-ipv6-policy.sh — IPv6 session affinity and IPv6 drop counters.
