@@ -31,6 +31,12 @@ type ServicePolicySpec struct {
 	// limit for these VIPs; established connections and UDP are not affected.
 	RateLimit *RateLimitPolicy `json:"rateLimit,omitempty"`
 
+	// SourceNAT source-NATs this Service's connections to the announcing node's address, so that
+	// endpoints on other nodes reply through it. The endpoints then no longer see the client's
+	// address. Unset follows rivorad's -source-nat (off by default). It has no effect on a
+	// Service with externalTrafficPolicy: Local, which keeps the client address.
+	SourceNAT *bool `json:"sourceNAT,omitempty"`
+
 	// Weights sets each endpoint's share of new connections.
 	Weights *WeightPolicy `json:"weights,omitempty"`
 

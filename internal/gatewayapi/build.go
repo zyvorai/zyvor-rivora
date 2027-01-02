@@ -78,11 +78,12 @@ func (r *Reconciler) buildDesiredVIPs(gw *gwapi.Gateway, routes []attachedRoute)
 
 			out = append(out, desiredVIP{
 				VIP: config.VIP{
-					Address:  addr,
-					Port:     uint16(l.Port),
-					Protocol: proto,
-					Mode:     config.ModeNAT, // K8s-managed VIPs are NAT-only, same as internal/controller
-					Backends: backends,
+					Address:   addr,
+					Port:      uint16(l.Port),
+					Protocol:  proto,
+					Mode:      config.ModeNAT, // K8s-managed VIPs are NAT-only, same as internal/controller
+					SourceNAT: r.sourceNAT,
+					Backends:  backends,
 				},
 				DrainingBackends: draining,
 			})

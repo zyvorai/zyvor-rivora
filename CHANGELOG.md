@@ -13,6 +13,10 @@ Notable changes per release. How to move between releases:
 
 ### Added
 
+- Opt-in source NAT for full-NAT, so that backends that do not route back through the balancer (Kubernetes
+  endpoints on other nodes) work: a VIP's `sourceNAT`, `ServicePolicy`'s `spec.sourceNAT`, the chart value
+  `rivorad.sourceNAT` and the `rivorad -source-nat` flag. Backends then see the node's address, not the
+  client's; `externalTrafficPolicy: Local` Services are never source-NATed.
 - gRPC health checks (`healthCheck.type: grpc`), and per-VIP or per-`ServicePolicy` `interval`, `timeout`,
   `failThreshold` and `successThreshold`.
 - CRD validation of durations, status ranges, probe fields per type, BGP communities and peer addresses.

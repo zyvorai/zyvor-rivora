@@ -72,6 +72,9 @@ type attachedRoute struct {
 // Reconciler is rivorad's GatewayClass/Gateway/TCPRoute/UDPRoute ->
 // Dataplane control loop.
 type Reconciler struct {
+	// sourceNAT makes every VIP source-NATed (rivorad's -source-nat). Set before Run.
+	sourceNAT bool
+
 	plane  dataplaner
 	logger *slog.Logger
 
@@ -110,6 +113,9 @@ type Reconciler struct {
 // SetInitTracker makes Run report, through t, when every Gateway that existed once the caches
 // synced has been reconciled successfully. Set before Run.
 func (r *Reconciler) SetInitTracker(t *initsync.Tracker) { r.init = t }
+
+// SetSourceNAT sets whether Gateway VIPs are source-NATed to this node's address. Set before Run.
+func (r *Reconciler) SetSourceNAT(on bool) { r.sourceNAT = on }
 
 // New builds a Reconciler. Unlike internal/controller there's no lbClass
 // equivalent — a Gateway's "do we manage this" test is entirely

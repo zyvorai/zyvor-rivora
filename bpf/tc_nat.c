@@ -239,6 +239,81 @@ static __always_inline int handle_ipv6(void *data_end, struct ipv6hdr *iph)
     return TC_ACT_OK;
 }
 
+/* ---- Source NAT marking (ingress, attached only when a service asks for sourceNAT) -------
+ *
+ * XDP has already rewritten the destination to the backend and recorded the flow in
+ * nat_reverse_map. If that entry asks for source NAT, set RIVORA_SNAT_MARK so that netfilter's
+ * postrouting masquerade (installed by rivorad) rewrites the source to this node's address.
+ * Conntrack then does the rest: port allocation and collisions, checksums, ICMP errors, and
+ * turning the backend's reply back towards the client, which rivora_tc_nat_egress finally
+ * rewrites to come from the VIP.
+ *
+ * Only a datagram's first fragment has ports to look up. That is enough: conntrack reassembles
+ * before NAT, and the reassembled packet keeps the first fragment's mark. */
+static __always_inline void mark_v4(struct __sk_buff *skb, void *data_end, struct iphdr *iph)
+{
+    if ((void *)(iph + 1) > data_end || iph->ihl < 5)
+        return;
+    if (iph->frag_off & __constant_htons(RIVORA_IP_OFFSET))
+        return;
+    if (iph->protocol != IPPROTO_TCP_ && iph->protocol != IPPROTO_UDP_)
+        return;
+    __u16 *ports = (void *)iph + (iph->ihl * 4); /* source, then destination, in TCP and UDP */
+    if ((void *)(ports + 2) > data_end)
+        return;
+    struct nat_reverse_key rk = {
+        .backend_addr = iph->daddr, .client_addr = iph->saddr,
+        .backend_port = ports[1], .client_port = ports[0], .proto = iph->protocol,
+    };
+    struct nat_reverse_val *rv = bpf_map_lookup_elem(&nat_reverse_map, &rk);
+    if (rv && (rv->flags & RIVORA_NAT_SNAT))
+        skb->mark |= RIVORA_SNAT_MARK;
+}
+
+static __always_inline void mark_v6(struct __sk_buff *skb, void *data_end, struct ipv6hdr *iph)
+{
+    if ((void *)(iph + 1) > data_end)
+        return;
+    struct rivora_v6_l4 w;
+    if (rivora_v6_walk(iph, data_end, &w) < 0)
+        return;
+    const __u8 proto = w.proto;
+    if ((proto != IPPROTO_TCP_ && proto != IPPROTO_UDP_) || (w.is_frag && w.frag_off != 0))
+        return;
+    __u16 *ports = (void *)(iph + 1) + (w.off & 0xff);
+    if ((void *)(ports + 2) > data_end)
+        return;
+    struct nat_reverse_key6 rk = {.backend_port = ports[1], .client_port = ports[0], .proto = proto};
+    __builtin_memcpy(rk.backend_addr, &iph->daddr, 16);
+    __builtin_memcpy(rk.client_addr, &iph->saddr, 16);
+    struct nat_reverse_val6 *rv = bpf_map_lookup_elem(&nat_reverse_map6, &rk);
+    if (rv && (rv->flags & RIVORA_NAT_SNAT))
+        skb->mark |= RIVORA_SNAT_MARK;
+}
+
+SEC("tc")
+int rivora_tc_snat_mark(struct __sk_buff *skb)
+{
+    void *data = (void *)(long)skb->data;
+    void *data_end = (void *)(long)skb->data_end;
+
+    struct ethhdr *eth = data;
+    if ((void *)(eth + 1) > data_end)
+        return TC_ACT_UNSPEC;
+
+    void *l3;
+    __be16 proto;
+    if (rivora_skip_vlan(eth + 1, eth->h_proto, data_end, &l3, &proto) < 0)
+        return TC_ACT_UNSPEC;
+
+    if (proto == __constant_htons(ETH_P_IP))
+        mark_v4(skb, data_end, l3);
+    else if (proto == __constant_htons(ETH_P_IPV6))
+        mark_v6(skb, data_end, l3);
+    /* UNSPEC, not OK: any later program on this hook still runs. */
+    return TC_ACT_UNSPEC;
+}
+
 SEC("tc")
 int rivora_tc_nat_egress(struct __sk_buff *skb)
 {

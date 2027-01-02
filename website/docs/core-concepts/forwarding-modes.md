@@ -30,12 +30,55 @@ leaves. The client never sees a backend's address.
 - **Backends need no change**, except that their route back to the client must go **through the balancer**
   (their default gateway, or a static route for the client subnet). If replies take another path they reach
   the client from the wrong source address and the connection dies.
-- Only the destination is translated, so a backend logs the **real client address**.
+- Only the destination is translated, so a backend logs the **real client address**. If you cannot route
+  replies back through the balancer, [source NAT](#source-nat-sourcenat) removes that requirement at the
+  price of the client address.
 - The balancer carries both directions and keeps per-flow state (`nat_reverse_map`, a fixed-size LRU table), so it is the
   bottleneck and the state holder. In a multi-node ECMP setup the state lives on the
   node that first saw the flow; see the [BGP caveat](../operations/bgp.md#full-nat-and-ecmp).
 - The egress program needs a kernel with **TCX (Linux 6.6+)**. A node started with only DSR VIPs does not
   load it.
+
+### Source NAT (`sourceNAT`)
+
+Off by default. With it, the balancer also rewrites the **source** address to its own before forwarding, so a
+backend replies to the balancer wherever it runs, with no routing to set up. In Kubernetes this is the
+setting for endpoints on a node other than the one announcing the VIP.
+
+Turn it on:
+
+| Where | How |
+|---|---|
+| Static config | `sourceNAT: true` on a `mode: nat` VIP (a reload applies it) |
+| One Service | [`ServicePolicy`](../kubernetes/service-policy.md) `spec.sourceNAT: true` (or `false` to opt one out) |
+| Every Service and Gateway on the cluster | chart value `rivorad.sourceNAT: true`, the `rivorad -source-nat` flag |
+
+What changes:
+
+- **Backends no longer see the client address**: they log the balancer node's. Kubernetes Services with
+  `externalTrafficPolicy: Local` keep the client address and are never source-NATed, whatever the policy or
+  chart value says. Where `Local` is [not honoured](limitations.md#behaviours-worth-knowing) (the L2 speaker),
+  their endpoints on other nodes still need the return route.
+- The address used is the node's own address on the interface that leads to the backend (with an overlay CNI,
+  the tunnel interface's), not the VIP. If you have added an **IPv6** VIP to that interface yourself, add it
+  with `preferred_lft 0` (`ip -6 addr add <vip>/128 dev <if> preferred_lft 0`), or the kernel may pick the VIP
+  as the source.
+- IPv4 and IPv6, TCP and UDP. It is refused on `dsr` and tunnel VIPs.
+
+How it works: a TC ingress program marks the flows that ask for it (skb mark bit `0x2000`), and an nftables
+rule in the table `inet rivora_snat` masquerades marked connections. The kernel's connection tracking
+allocates the source ports, so two clients using the same port get different ones, and it translates
+fragments and ICMP errors (path-MTU discovery). It needs `nf_tables` NAT and connection tracking in the
+kernel, and IP forwarding as full-NAT already does. Neither the program nor the table exists on a node until a
+VIP asks for source NAT.
+
+- Source ports are a finite resource: about 64,000 concurrent connections from one node to one backend address
+  and port. Every source-NATed flow is also a conntrack entry (`net.netfilter.nf_conntrack_max`).
+- Turning it on or off affects new connections only; open ones keep the translation they started with.
+- Another program that uses mark bit `0x2000` on forwarded packets would collide with it.
+- `rivorad -detach` removes the table. Without `-detach` it stays after `rivorad` stops, matching nothing new;
+  `nft delete table inet rivora_snat` removes it by hand. If something flushes the ruleset, `rivorad` puts the
+  rule back within 30 seconds.
 
 ## DSR (`mode: dsr`)
 

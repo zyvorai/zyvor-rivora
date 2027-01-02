@@ -1043,6 +1043,8 @@ static __always_inline int handle_ipv4(struct xdp_md *ctx, void *data, void *dat
         .backend_port = new_dport, .client_port = sport, .proto = iph->protocol,
     };
     struct nat_reverse_val rv = {.vip_addr = old_daddr, .vip_port = old_dport};
+    if (cfg->flags & RIVORA_SVC_SNAT)
+        rv.flags = RIVORA_NAT_SNAT;
     bpf_map_update_elem(&nat_reverse_map, &rk, &rv, BPF_ANY);
 
     /* Let the kernel's normal routing deliver to the (now real) backend
@@ -1340,6 +1342,8 @@ static __always_inline int handle_ipv6(struct xdp_md *ctx, void *data, void *dat
     __builtin_memcpy(rk.backend_addr, be->addr, 16);
     __builtin_memcpy(rk.client_addr, &iph->saddr, 16); /* saddr untouched by dest-NAT */
     struct nat_reverse_val6 rv = {.vip_port = old_dport};
+    if (cfg->flags & RIVORA_SVC_SNAT)
+        rv.flags = RIVORA_NAT_SNAT;
     __builtin_memcpy(rv.vip_addr, old_daddr, 16);
     bpf_map_update_elem(&nat_reverse_map6, &rk, &rv, BPF_ANY);
 

@@ -35,10 +35,17 @@ of the design; the last is about how much of it has been proven where.
 - **L3 DSR MTU.** XDP cannot fragment a packet that the tunnel makes too big. The balancer answers with
   "fragmentation needed" or "packet too big" for TCP-like traffic, but an IPv4 packet **without** DF, or a
   smaller link beyond the first hop, is not covered. Give the path to tunnelled backends a larger MTU.
+- **Full-NAT needs a return path, unless source NAT is on.** Only the destination is translated by default,
+  so replies must pass through the balancer. In Kubernetes, endpoints on a node other than the one announcing
+  the VIP reply directly and those connections time out. Route their replies through the announcing node, or
+  turn on [source NAT](forwarding-modes.md#source-nat-sourcenat), which hides the client address from the
+  backend.
+- **Source NAT** is limited to about 64,000 concurrent connections per node to one backend address and port,
+  needs the kernel's nf_tables NAT and conntrack, and claims skb mark bit `0x2000`.
 - **Kubernetes VIPs are full-NAT only.** DSR needs the VIP bound inside backend pods, which needs a
   CNI-specific design.
 - **`externalTrafficPolicy: Local`** is honoured only with BGP on and the L2 speaker off; elsewhere it is
-  treated as `Cluster`, with a warning once per Service. Not implemented: `internalTrafficPolicy`,
+  treated as `Cluster`, with a warning once per Service. Either way such a Service is never source-NATed. Not implemented: `internalTrafficPolicy`,
   `trafficDistribution`, `healthCheckNodePort`.
 - **`sessionAffinity: ClientIP`** has no timeout (stickiness is a function of the source address and the
   current backend set), and everyone behind one NAT is one client.

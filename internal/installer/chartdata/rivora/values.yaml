@@ -30,6 +30,13 @@ rivorad:
   # isn't supported in v0.2; pin the DaemonSet to matching nodes via
   # nodeSelector if needed).
   interface: ""
+  # sourceNAT also rewrites the client's address to the announcing node's before
+  # forwarding to an endpoint, so that endpoints on other nodes reply through
+  # that node. Without it (the default) the network has to route their replies
+  # back through it. The price: endpoints no longer see the client's address.
+  # A ServicePolicy's sourceNAT overrides this per Service, and Services with
+  # externalTrafficPolicy: Local are never source-NATed.
+  sourceNAT: false
   # xdpMode is how the XDP program attaches to that interface:
   #   generic  works on any interface, but runs after the driver and forgoes most
   #            of XDP's speed. The default, so nothing changes unless you opt in.

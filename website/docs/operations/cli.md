@@ -29,7 +29,8 @@ rivorad -kubernetes -interface eth0 -bpf-dir /usr/local/share/rivora/bpf        
 | --- | --- | --- |
 | `-bpf-dir` | `/usr/local/share/rivora/bpf` | Directory holding `xdp_ingress.o` and `tc_nat.o`. |
 | `-persist-datapath` | off | Pin the XDP/TCX links so the datapath keeps forwarding while `rivorad` is down, and hot-swap the program on the next start. It stays attached after `rivorad` exits: remove it with `-detach`. See [Restarting without a traffic gap](runbook.md#restarting-without-a-traffic-gap-opt-in). |
-| `-detach` | off | Remove datapath links left by a `-persist-datapath` run, keep the maps, and exit. |
+| `-detach` | off | Remove datapath links left by a `-persist-datapath` run and the source-NAT nftables table, keep the maps, and exit. |
+| `-source-nat` | off | With `-kubernetes`: [source-NAT](../core-concepts/forwarding-modes.md#source-nat-sourcenat) every Service and Gateway VIP. |
 | `-metrics-listen` | `:9871` | Address of `/healthz`, `/readyz` and `/metrics`, meant to be reachable from outside the node. |
 | `-log-level` | `info` | `debug`, `info`, `warn` or `error`. |
 | `-log-format` | `text` | `text` or `json`. |

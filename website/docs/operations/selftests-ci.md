@@ -28,6 +28,7 @@ or `tcpdump`. Run one with `sudo ./scripts/selftest-X.sh`, or `make selftest-X`.
 | `make selftest-grpccheck` | gRPC probes and per-VIP timing: `NOT_SERVING` with an open port is marked down on the VIP's own interval; reloads of the service name and interval; bad config (needs Go) |
 | `make selftest-portrange` | Port-range VIPs: TCP and UDP, NAT and DSR, IPv4 and IPv6, exact-port precedence, reload, adoption after restart |
 | `make selftest-checksum` | Full-NAT leaves TCP and UDP checksums valid (IPv4 and IPv6), with checksum offload off so every packet is really verified |
+| `make selftest-snat` | `sourceNAT` with backends routed around the balancer: fails without, works with (TCP/UDP, IPv4/IPv6, port collision, fragments, path MTU, restart, `-detach`); needs `nft` |
 | `make selftest-edgecases` | VLAN and QinQ, IP options, IPv4 fragments (NAT and DSR), ICMP path-MTU steering (IPv4 and IPv6) |
 | `make selftest-l3dsr` | L3 DSR: IP-in-IP and GRE, IPv4 and IPv6, a routed backend, tunnel source configured and detected, the oversize-packet answer, native XDP |
 | `make selftest-ipv6` | The dataplane basics over an all-IPv6 topology |

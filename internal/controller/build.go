@@ -47,6 +47,10 @@ func buildDesiredVIPs(svc *corev1.Service, slices []*discoveryv1.EndpointSlice, 
 		localOnly = opts.LocalNode
 	}
 	affinity := affinityFor(svc)
+	// externalTrafficPolicy: Local asks for the client address to be kept, whether or not this
+	// node can also honour its locality.
+	sourceNAT := svc.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal &&
+		opts.Policy.wantsSourceNAT(opts.SourceNAT)
 
 	var out []desiredVIP
 	for _, addr := range addrs {
@@ -72,6 +76,7 @@ func buildDesiredVIPs(svc *corev1.Service, slices []*discoveryv1.EndpointSlice, 
 					Backends: backends,
 
 					SessionAffinity: affinity,
+					SourceNAT:       sourceNAT,
 					HealthCheck:     opts.Policy.probeSpec(),
 					RateLimit:       opts.Policy.vipRateLimit(),
 					BGPCommunities:  opts.Policy.bgpCommunities(),
@@ -94,6 +99,9 @@ type buildOptions struct {
 	// one elected node answers ARP for every VIP whether or not it has the pods: a
 	// Local Service would then blackhole whenever the leader has none.
 	LocalNode string
+
+	// SourceNAT is the node's default for source NAT, which a policy may override.
+	SourceNAT bool
 
 	// Policy is the ServicePolicy in force for the Service, if any: its health
 	// probe, per-source rate limit and endpoint weights are applied to every VIP.

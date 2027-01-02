@@ -127,6 +127,16 @@ _Static_assert(sizeof(struct service_config) == 16, "service_config ABI");
  * port is not rewritten (a backend is reached on the same port the client used), so
  * the backend's own port in backend_info is ignored. */
 #define RIVORA_SVC_RANGE 0x1
+/* SNAT (full-NAT only) also hides the client: the flow is source-NATed to this node's own
+ * address, so the backend replies through this node wherever it runs. The translation itself is
+ * done by netfilter masquerade (see rivora_tc_snat_mark in tc_nat.c); this bit only marks which
+ * services want it. */
+#define RIVORA_SVC_SNAT 0x2
+
+/* nat_reverse_val.flags, and the skb mark bit rivora_tc_snat_mark sets for netfilter to match.
+ * The mark must equal snat.Mark on the Go side. */
+#define RIVORA_NAT_SNAT 0x1
+#define RIVORA_SNAT_MARK 0x2000
 
 struct backend_info {
     __u32 addr;   /* network byte order */
@@ -158,7 +168,8 @@ _Static_assert(sizeof(struct nat_reverse_key) == 16, "nat_reverse_key ABI");
 struct nat_reverse_val {
     __u32 vip_addr;
     __u16 vip_port;
-    __u8  pad[2];
+    __u8  flags;  /* RIVORA_NAT_*; 0 in an entry written before it existed */
+    __u8  pad;
 };
 _Static_assert(sizeof(struct nat_reverse_val) == 8, "nat_reverse_val ABI");
 
@@ -243,7 +254,8 @@ _Static_assert(sizeof(struct nat_reverse_key6) == 40, "nat_reverse_key6 ABI");
 struct nat_reverse_val6 {
     __u8  vip_addr[16];
     __u16 vip_port;
-    __u8  pad[2];
+    __u8  flags;  /* RIVORA_NAT_* */
+    __u8  pad;
 };
 _Static_assert(sizeof(struct nat_reverse_val6) == 20, "nat_reverse_val6 ABI");
 

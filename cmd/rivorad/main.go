@@ -39,6 +39,7 @@ import (
 	"github.com/zyvorai/rivora/internal/k8s"
 	"github.com/zyvorai/rivora/internal/loader"
 	"github.com/zyvorai/rivora/internal/logging"
+	"github.com/zyvorai/rivora/internal/snat"
 	"github.com/zyvorai/rivora/internal/speaker"
 	"github.com/zyvorai/rivora/internal/tlsutil"
 )
@@ -66,6 +67,7 @@ func main() {
 		namespace     = flag.String("namespace", envOr("POD_NAMESPACE", "rivora-system"), "namespace the ARP speaker's leader-election Lease lives in; only used with -kubernetes")
 		nodeName      = flag.String("node-name", os.Getenv("NODE_NAME"), "this node's Kubernetes name (default $NODE_NAME, which the Helm chart sets from spec.nodeName); needed to honour externalTrafficPolicy: Local, which is only honoured with -bgp and -speaker=false; only used with -kubernetes")
 		workers       = flag.Int("workers", 2, "number of concurrent Service reconcile workers; only used with -kubernetes")
+		sourceNATOn   = flag.Bool("source-nat", false, "source-NAT every full-NAT flow of Kubernetes Services and Gateways to this node's address, so backends on other nodes reply through it; backends then no longer see the client address. A ServicePolicy's sourceNAT overrides this per Service, and externalTrafficPolicy: Local Services are never source-NATed; only used with -kubernetes (static-YAML mode sets sourceNAT per VIP)")
 		speakerOn     = flag.Bool("speaker", true, "run the L2 ARP+NDP speaker (requires CAP_NET_RAW); only used with -kubernetes")
 
 		servicePolicyOn = flag.Bool("service-policy", false, "honour ServicePolicy objects (per-Service health probe, per-source rate limit and endpoint weights); only used with -kubernetes; requires the ServicePolicy CRD (the Helm chart installs it)")
@@ -123,6 +125,9 @@ func main() {
 		if err != nil {
 			logger.Error("detach persisted datapath", "err", err, "removed", removed)
 			os.Exit(1)
+		}
+		if err := snat.Remove(); err != nil {
+			logger.Warn("could not remove the sourceNAT nftables table (nothing marks packets for it any more)", "table", snat.TableName, "err", err)
 		}
 		logger.Info("detached persisted datapath", "links", removed)
 		return
@@ -251,6 +256,18 @@ func main() {
 		logger.Warn("native XDP is unavailable on this interface; fell back to generic mode (much slower). Use a driver with native XDP support, or set xdpMode: generic to silence this",
 			"interface", cfg.Interface, "err", dp.XDPFallback)
 	}
+	var snatter *sourceNAT
+	if natObj != "" {
+		snatter = newSourceNAT(dp, iface, logger)
+		// A previous run that used sourceNAT left its marking program pinned. Replace it with this
+		// run's now, so that it is managed (and not reported as an orphan) before any VIP is known.
+		if hasPersistedLink(loader.TCXIngressLink(iface.Name)) {
+			if err := snatter.Enable(); err != nil {
+				logger.Error("restore sourceNAT", "err", err)
+				os.Exit(1)
+			}
+		}
+	}
 	if dp.Persist {
 		// "swapped" are links whose running program was replaced in place
 		// (no detach, no gap); anything else was attached fresh this start.
@@ -264,6 +281,9 @@ func main() {
 	}
 
 	plane := dataplane.New(cfg, dp)
+	if snatter != nil {
+		plane.SetSNATEnabler(snatter.Enable)
+	}
 	if err := plane.Apply(iface); err != nil {
 		logger.Error("apply config", "err", err)
 		os.Exit(1)
@@ -377,6 +397,7 @@ func main() {
 		reconciler, factory := controller.New(clients.Clientset, plane, *lbClass, logger)
 		localPolicy := localPolicyFor(*bgpOn, *speakerOn, *nodeName)
 		reconciler.SetLocalPolicy(localPolicy)
+		reconciler.SetSourceNAT(*sourceNATOn)
 		if localPolicy.Node != "" {
 			logger.Info("externalTrafficPolicy: Local is honoured: Services that ask for it use only this node's endpoints", "node", localPolicy.Node)
 		} else {
@@ -420,6 +441,7 @@ func main() {
 		var gwDynFactory dynamicinformer.DynamicSharedInformerFactory
 		if *gatewayAPIOn {
 			gwReconciler, gwFactory, gwDynFactory = gatewayapi.New(clients.Clientset, clients.Dynamic, plane, logger)
+			gwReconciler.SetSourceNAT(*sourceNATOn)
 		}
 
 		var sp *speaker.Speaker

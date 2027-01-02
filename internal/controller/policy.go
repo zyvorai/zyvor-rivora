@@ -19,6 +19,7 @@ import (
 type servicePolicy struct {
 	probe       config.ProbeSpec
 	rateLimit   config.VIPRateLimit
+	sourceNAT   *bool             // nil: follow the node's default
 	communities []string          // BGP communities for this Service's routes
 	bgpPeers    []string          // BGP peers this Service's routes go to (empty: all)
 	weights     map[string]uint32 // node name -> weight
@@ -60,6 +61,10 @@ func compilePolicy(p *v1alpha1.ServicePolicy) (*servicePolicy, error) {
 		if err := out.rateLimit.Validate(); err != nil {
 			return nil, err
 		}
+	}
+	if s := p.Spec.SourceNAT; s != nil {
+		v := *s
+		out.sourceNAT = &v
 	}
 	if b := p.Spec.BGP; b != nil {
 		if _, err := config.ParseCommunities(b.Communities); err != nil {
@@ -157,6 +162,14 @@ func (sp *servicePolicy) vipRateLimit() config.VIPRateLimit {
 		return config.VIPRateLimit{}
 	}
 	return sp.rateLimit
+}
+
+// wantsSourceNAT is the policy's answer, or def where it has none.
+func (sp *servicePolicy) wantsSourceNAT(def bool) bool {
+	if sp == nil || sp.sourceNAT == nil {
+		return def
+	}
+	return *sp.sourceNAT
 }
 
 func (sp *servicePolicy) bgpPeerList() []string {
