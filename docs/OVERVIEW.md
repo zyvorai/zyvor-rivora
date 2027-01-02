@@ -161,8 +161,7 @@ Install with the [Helm chart](../deploy/helm/rivora) or the `rivora` CLI, hand i
 Service of `type: LoadBalancer` gets an address, is programmed on every node, and is announced by ARP/NDP or
 BGP:
 
-The newest published images are `0.1.0`. The v0.1.0 CLI release asks for `0.3.0`, which is not published: with that
-binary add `--set image.rivorad.tag=0.1.0 --set image.controller.tag=0.1.0` to `rivora install`.
+The newest published images are `0.2.0`, which the chart and CLI from that release use by default.
 
 ```sh
 # the rivora CLI: a prebuilt binary (see Releases), or `make build-cli`
