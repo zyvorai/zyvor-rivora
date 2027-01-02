@@ -35,6 +35,21 @@ struct {
     __type(value, struct nat_reverse_val6);
 } nat_reverse_map6 SEC(".maps");
 
+/* The client's own source port of a translated flow (see RIVORA_NAT_PORT_TRIES). */
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, RIVORA_NAT_PORT_ENTRIES);
+    __type(key, struct nat_reverse_key);
+    __type(value, __u16);
+} nat_port_map SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, RIVORA_NAT_PORT_ENTRIES);
+    __type(key, struct nat_reverse_key6);
+    __type(value, __u16);
+} nat_port_map6 SEC(".maps");
+
 /* Reverse tracking of fragmented replies (see struct frag_rev_val in rivora_common.h). Same
  * name as in xdp_ingress.o, so the loader shares one map between the two objects. */
 struct {
@@ -105,6 +120,15 @@ static __always_inline int handle_ipv4(void *data_end, struct iphdr *iph)
     if (!rv)
         return TC_ACT_OK; /* not a flow we NAT'd (or affinity already expired) */
 
+    /* The reply goes to the port the client used, which may not be the one the backend saw. */
+    __u16 client_port = dport;
+    if (rv->flags & RIVORA_NAT_CPORT) {
+        __u16 *own = bpf_map_lookup_elem(&nat_port_map, &rk);
+        if (!own)
+            return TC_ACT_OK;
+        client_port = *own;
+    }
+
     if (iph->protocol == IPPROTO_TCP_ && outlier_enabled()) {
         struct tcphdr *t = l4;
         if ((void *)(t + 1) > data_end)
@@ -112,7 +136,7 @@ static __always_inline int handle_ipv4(void *data_end, struct iphdr *iph)
         /* Keyed as xdp_ingress saw the connection: client to VIP. */
         struct conn_key ck = {
             .saddr = iph->daddr, .daddr = rv->vip_addr,
-            .sport = dport, .dport = rv->vip_port, .proto = IPPROTO_TCP_,
+            .sport = client_port, .dport = rv->vip_port, .proto = IPPROTO_TCP_,
         };
         outlier_reply(&syn_track_map, &ck, t->syn, t->ack, t->rst, t->seq);
     }
@@ -141,6 +165,10 @@ static __always_inline int handle_ipv4(void *data_end, struct iphdr *iph)
         csum_replace(&t->check, &old_saddr, &new_saddr, 4);
         csum_replace(&t->check, &old_sport, &new_sport, 2);
         t->source = new_sport;
+        if (client_port != dport) {
+            csum_replace(&t->check, &dport, &client_port, 2);
+            t->dest = client_port;
+        }
     } else {
         struct udphdr *u = l4b;
         if ((void *)(u + 1) > data_end)
@@ -149,8 +177,11 @@ static __always_inline int handle_ipv4(void *data_end, struct iphdr *iph)
         if (u->check != 0) {
             csum_replace(&u->check, &old_saddr, &new_saddr, 4);
             csum_replace(&u->check, &old_sport, &new_sport, 2);
+            if (client_port != dport)
+                csum_replace(&u->check, &dport, &client_port, 2);
         }
         u->source = new_sport;
+        u->dest = client_port;
     }
     iph->saddr = new_saddr;
 
@@ -213,11 +244,20 @@ static __always_inline int handle_ipv6(void *data_end, struct ipv6hdr *iph)
     if (!rv)
         return TC_ACT_OK; /* not a flow we NAT'd (or affinity already expired) */
 
+    /* The reply goes to the port the client used, which may not be the one the backend saw. */
+    __u16 client_port = dport;
+    if (rv->flags & RIVORA_NAT_CPORT) {
+        __u16 *own = bpf_map_lookup_elem(&nat_port_map6, &rk);
+        if (!own)
+            return TC_ACT_OK;
+        client_port = *own;
+    }
+
     if (proto == IPPROTO_TCP_ && outlier_enabled()) {
         struct tcphdr *t = (void *)(iph + 1) + (w.off & 0xff);
         if ((void *)(t + 1) > data_end)
             return TC_ACT_OK;
-        struct conn_key6 ck = {.sport = dport, .dport = rv->vip_port, .proto = IPPROTO_TCP_};
+        struct conn_key6 ck = {.sport = client_port, .dport = rv->vip_port, .proto = IPPROTO_TCP_};
         __builtin_memcpy(ck.saddr, &iph->daddr, 16);
         __builtin_memcpy(ck.daddr, rv->vip_addr, 16);
         outlier_reply(&syn_track_map6, &ck, t->syn, t->ack, t->rst, t->seq);
@@ -239,13 +279,20 @@ static __always_inline int handle_ipv6(void *data_end, struct ipv6hdr *iph)
         csum_replace(&t->check, old_saddr, new_saddr, 16);
         csum_replace(&t->check, &old_sport, &new_sport, 2);
         t->source = new_sport;
+        if (client_port != dport) {
+            csum_replace(&t->check, &dport, &client_port, 2);
+            t->dest = client_port;
+        }
     } else {
         struct udphdr *u = l4b;
         if ((void *)(u + 1) > data_end)
             return TC_ACT_OK;
         csum_replace(&u->check, old_saddr, new_saddr, 16);
         csum_replace(&u->check, &old_sport, &new_sport, 2);
+        if (client_port != dport)
+            csum_replace(&u->check, &dport, &client_port, 2);
         u->source = new_sport;
+        u->dest = client_port;
     }
     /* First fragment of a fragmented reply: remember the rewrite for the rest of it. Keyed by the
      * addresses as they are before the rewrite, which is what the later fragments carry. */

@@ -118,7 +118,7 @@ func (r *Reconciler) reconcileGateway(ctx context.Context, key string) error {
 	// same-key read-after-write.
 	u, err := r.dynamic.Resource(gwapi.GatewayResource).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		r.allocator.Release(key)
+		r.allocator.Release(gatewayOwner(key))
 		r.refreshPoolStatuses(ctx)
 		return nil
 	}
@@ -136,7 +136,7 @@ func (r *Reconciler) reconcileGateway(ctx context.Context, key string) error {
 
 	if !managed || deleting {
 		if hasFinalizer {
-			r.allocator.Release(key)
+			r.allocator.Release(gatewayOwner(key))
 			r.refreshPoolStatuses(ctx)
 			return r.patchGatewayFinalizers(ctx, &gw, removeString(gw.Finalizers, Finalizer))
 		}
@@ -151,7 +151,7 @@ func (r *Reconciler) reconcileGateway(ctx context.Context, key string) error {
 	if len(gw.Spec.Addresses) > 0 {
 		pinnedIP = gw.Spec.Addresses[0].Value
 	}
-	ip, err := r.allocator.Allocate(key, gw.Annotations[poolAnnotation], pinnedIP)
+	ip, err := r.allocator.Allocate(gatewayOwner(key), gw.Annotations[poolAnnotation], pinnedIP)
 	if err != nil {
 		return fmt.Errorf("allocate address: %w", err)
 	}
@@ -166,6 +166,10 @@ func (r *Reconciler) reconcileGateway(ctx context.Context, key string) error {
 	}
 	return r.patchGatewayStatus(ctx, &gw, ip)
 }
+
+// gatewayOwner is the allocator key of a Gateway, which must not be that of the Service with the
+// same namespace and name.
+func gatewayOwner(key string) string { return "gateway:" + key }
 
 func (r *Reconciler) managedGatewayClass(className string) bool {
 	obj, err := r.gatewayAPI.classLister.Get(className)
@@ -285,7 +289,7 @@ func (r *Reconciler) rebuildFromExistingGateways(ctx context.Context) error {
 			continue
 		}
 		key := gw.Namespace + "/" + gw.Name
-		if err := r.allocator.Reserve(ip, key); err != nil {
+		if err := r.allocator.Reserve(ip, gatewayOwner(key)); err != nil {
 			r.logger.Warn("reserve existing gateway allocation", "gateway", key, "address", ip, "err", err)
 		}
 	}
