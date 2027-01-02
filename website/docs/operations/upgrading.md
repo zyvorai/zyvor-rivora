@@ -48,6 +48,18 @@ kubectl rollout status daemonset/rivora-rivorad -n rivora-system
 A restarted `rivorad` adopts what the BPF maps still hold. If a release changes the shape of a map, the
 changelog says so.
 
+## Source NAT (new, off by default)
+
+Nothing changes unless you turn it on. No BPF map changed shape. To use
+[`sourceNAT`](../core-concepts/forwarding-modes.md#source-nat-sourcenat):
+
+- Apply the CRDs first, or the API server drops `ServicePolicy`'s `sourceNAT` field.
+- Upgrade `rivorad` on every node before setting it in a static config: an older one ignores the key.
+- The node needs nf_tables NAT and conntrack.
+- Before rolling back to a release without it, turn it off and let `rivorad` apply that, then remove the
+  table with `nft delete table inet rivora_snat` on each node. With `-persist-datapath`, also run
+  `rivorad -detach` once: an older `rivorad` does not manage the ingress link.
+
 ## From 0.1.0
 
 - `ServicePolicy` gained gRPC probes and probe timing, and `ServicePolicy` and `BGPPeer` gained validation.

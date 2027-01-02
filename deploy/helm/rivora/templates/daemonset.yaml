@@ -45,6 +45,7 @@ spec:
             - -speaker={{ .Values.rivorad.speaker }}
             - -gateway-api={{ .Values.gatewayApi.enabled }}
             - -service-policy={{ .Values.servicePolicy.enabled }}
+            - -source-nat={{ .Values.rivorad.sourceNAT }}
             {{- if and .Values.bgp.enabled .Values.bgp.configSecret }}
             - -bgp-config=/etc/rivora/bgp/bgp.yaml
             {{- else }}

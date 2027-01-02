@@ -13,6 +13,10 @@ Notable changes per release. How to move between releases:
 
 ### Added
 
+- Opt-in source NAT for full-NAT, so that backends that do not route back through the balancer (Kubernetes
+  endpoints on other nodes) work: a VIP's `sourceNAT`, `ServicePolicy`'s `spec.sourceNAT`, the chart value
+  `rivorad.sourceNAT` and the `rivorad -source-nat` flag. Backends then see the node's address, not the
+  client's; `externalTrafficPolicy: Local` Services are never source-NATed.
 - gRPC health checks (`healthCheck.type: grpc`), and per-VIP or per-`ServicePolicy` `interval`, `timeout`,
   `failThreshold` and `successThreshold`.
 - CRD validation of durations, status ranges, probe fields per type, BGP communities and peer addresses.
@@ -20,6 +24,9 @@ Notable changes per release. How to move between releases:
 - The Helm chart as an OCI artifact: `oci://ghcr.io/zyvorai/charts/rivora`.
 
 ### Fixed
+
+- With a backend down, some new connections were dropped although a healthy backend existed: the Maglev
+  table is now built over the available backends only.
 
 - The `rivorad` image exited at start-up: the kernel rejected its XDP program
   (`symbol "memcmp": unsatisfied program reference`).

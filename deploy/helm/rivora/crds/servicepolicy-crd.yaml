@@ -134,6 +134,14 @@ spec:
                       type: integer
                       format: int64
                       minimum: 1
+                sourceNAT:
+                  type: boolean
+                  description: >-
+                    Source-NAT this Service's connections to the announcing node's
+                    address, so endpoints on other nodes reply through it. Endpoints
+                    then no longer see the client address. Unset follows rivorad's
+                    -source-nat (off by default). No effect on a Service with
+                    externalTrafficPolicy: Local.
                 weights:
                   type: object
                   description: >-

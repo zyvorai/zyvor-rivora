@@ -24,6 +24,7 @@ spec:
   rateLimit:                   # per source address, new TCP connections (SYNs)
     perSourcePacketsPerSecond: 50
     burst: 100
+  sourceNAT: true              # endpoints on other nodes reply via the announcing node
   weights:                     # relative shares of new connections
     default: 1
     nodes:
@@ -58,6 +59,10 @@ that only sets `healthCheck` changes only that.
   node-wide limit. Established connections and UDP are not limited. Like the
   node-wide limit, each CPU keeps its own bucket, so the configured rate is divided
   by the CPU count.
+- **`sourceNAT`** [source-NATs](../core-concepts/forwarding-modes.md#source-nat-sourcenat) this Service's
+  connections, so endpoints on other nodes reply through the announcing node. They then see that node's address
+  instead of the client's. Unset follows the chart's `rivorad.sourceNAT` (default `false`). It is ignored,
+  with a warning, on a Service with `externalTrafficPolicy: Local`.
 - **`weights`** gives an endpoint the weight of the **node it runs on**
   (`nodes[name]`), else `default`, else 1. Weights are relative (4 gets four times
   the new connections of 1) and range 1 to 1000. Pod IPs are ephemeral, so weights

@@ -57,6 +57,7 @@ The main ones (all documented in
 | `rivorad.loadBalancerClass` | `""` | Must equal `controller.loadBalancerClass`. |
 | `rivorad.workers` | `2` | Reconcile workers. |
 | `rivorad.speaker` | `true` | The L2 ARP + NDP speaker. Set `false` to use BGP instead and to honour `externalTrafficPolicy: Local`. |
+| `rivorad.sourceNAT` | `false` | [Source-NAT](../core-concepts/forwarding-modes.md#source-nat-sourcenat) every Service and Gateway VIP, so endpoints on other nodes work without a return route. They no longer see the client address. |
 | `rivorad.apiKey`, `rivorad.apiReadOnlyKey` | `""` | Admin and read-only API keys (in a Secret). See [API](../operations/api.md). |
 | `rivorad.tls.selfSigned`, `.cert`, `.key` | off | HTTPS for the pod-local API. |
 | `rivorad.securityContext.privileged` | `true` | Needed to create pins under `/sys/fs/bpf`; the same posture as other eBPF DaemonSets. |

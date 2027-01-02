@@ -125,7 +125,7 @@ type ServiceConfig struct {
 	MaglevSize   uint32 // must be nonzero and match the extent actually written into maglev_table
 	Mode         uint8
 	Affinity     uint8 // AffinityNone / AffinityClientIP
-	Flags        uint8 // SvcRange
+	Flags        uint8 // SvcRange, SvcSNAT
 	Pad          uint8
 }
 
@@ -135,6 +135,8 @@ const (
 	// SvcRange marks a VIP that owns a port range: the destination port is kept as
 	// the client sent it instead of being rewritten to the backend's port.
 	SvcRange = 0x1
+	// SvcSNAT marks a full-NAT VIP whose flows are also source-NATed (RIVORA_SVC_SNAT).
+	SvcSNAT = 0x2
 )
 
 // Session affinity: what the Maglev slot is chosen from. Mirrors

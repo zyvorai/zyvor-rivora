@@ -82,6 +82,8 @@ type Reconciler struct {
 	// localPolicy says how externalTrafficPolicy: Local is treated; see LocalPolicy.
 	// Set before Run; read-only afterwards.
 	localPolicy LocalPolicy
+	// sourceNAT is the default for Services no ServicePolicy decides. Set before Run.
+	sourceNAT bool
 	// warnedLocal remembers which Services have already been warned that their Local
 	// policy isn't honoured, so the warning is once per Service, not per reconcile.
 	// Guarded by mu.
@@ -105,6 +107,9 @@ type Reconciler struct {
 	// init, if set, is told when each Service present at start-up has been reconciled once.
 	init *initsync.Tracker
 }
+
+// SetSourceNAT sets whether Services are source-NATed when no ServicePolicy says. Set before Run.
+func (r *Reconciler) SetSourceNAT(on bool) { r.sourceNAT = on }
 
 // SetInitTracker makes Run report, through t, when every Service that existed once the caches
 // synced has been reconciled successfully. Set before Run.
@@ -371,17 +376,34 @@ func (r *Reconciler) reconcile(key string) error {
 	}
 
 	r.noteLocalPolicy(key, svc)
-	desired, err := buildDesiredVIPs(svc, slices, buildOptions{LocalNode: r.localPolicy.Node, Policy: r.policyFor(ns, name)})
+	desired, err := buildDesiredVIPs(svc, slices, buildOptions{LocalNode: r.localPolicy.Node, SourceNAT: r.sourceNAT, Policy: r.policyFor(ns, name)})
 	if err != nil {
 		return err
 	}
 	return r.removeAllFor(key, desired)
 }
 
+// noteLocalSourceNAT warns, once per Service, that a ServicePolicy asking for sourceNAT is
+// overruled by externalTrafficPolicy: Local, which keeps the client address.
+func (r *Reconciler) noteLocalSourceNAT(key string, svc *corev1.Service) {
+	if svc.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal ||
+		!r.policyFor(svc.Namespace, svc.Name).wantsSourceNAT(false) {
+		return
+	}
+	r.mu.Lock()
+	already := r.warnedLocal[key+" sourceNAT"]
+	r.warnedLocal[key+" sourceNAT"] = true
+	r.mu.Unlock()
+	if !already {
+		r.logger.Warn("sourceNAT is ignored for this Service: externalTrafficPolicy: Local keeps the client address", "service", key)
+	}
+}
+
 // forgetLocalWarning lets a re-created Service of the same name be warned again.
 func (r *Reconciler) forgetLocalWarning(key string) {
 	r.mu.Lock()
 	delete(r.warnedLocal, key)
+	delete(r.warnedLocal, key+" sourceNAT")
 	r.mu.Unlock()
 }
 
@@ -390,6 +412,7 @@ func (r *Reconciler) forgetLocalWarning(key string) {
 // still works, since the NAT preserves the client address either way; what is lost
 // is only the "deliver on the node that has the pod" locality.
 func (r *Reconciler) noteLocalPolicy(key string, svc *corev1.Service) {
+	r.noteLocalSourceNAT(key, svc)
 	if r.localPolicy.Node != "" || svc.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal {
 		return
 	}

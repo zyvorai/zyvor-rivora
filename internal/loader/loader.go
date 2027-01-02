@@ -341,6 +341,33 @@ func (d *Datapath) AttachTCXEgress(iface *net.Interface) error {
 	})
 }
 
+// AttachTCXIngress attaches the source-NAT marking program on iface's ingress path. It runs
+// after XDP, and is only needed once some VIP asks for sourceNAT.
+func (d *Datapath) AttachTCXIngress(iface *net.Interface) error {
+	if d.natColl == nil {
+		return fmt.Errorf("tc_nat object not loaded")
+	}
+	prog, ok := d.natColl.Programs["rivora_tc_snat_mark"]
+	if !ok {
+		return fmt.Errorf("program rivora_tc_snat_mark not found in object; rebuild the BPF objects")
+	}
+	name := TCXIngressLink(iface.Name)
+	return d.attachOrSwap(name, prog, func() (link.Link, error) {
+		lnk, err := link.AttachTCX(link.TCXOptions{
+			Interface: iface.Index,
+			Program:   prog,
+			Attach:    ebpf.AttachTCXIngress,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("attach tcx ingress to %s: %w", iface.Name, err)
+		}
+		return lnk, nil
+	})
+}
+
+// TCXIngressLink is the pin name of the source-NAT marking program's link.
+func TCXIngressLink(ifname string) string { return "tcx-ingress-" + ifname }
+
 // attachOrSwap installs prog under the link pin name. With Persist it first
 // tries to adopt a link a previous run left pinned and swap prog into it in
 // place (no detach, so no traffic gap); if there is none, or it is stale, it

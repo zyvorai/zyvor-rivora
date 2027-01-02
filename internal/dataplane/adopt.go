@@ -357,6 +357,7 @@ func (d *Dataplane) adoptOneLocked(r rawVIP) error {
 		vip: config.VIP{
 			Address: r.addr, Port: r.port, PortEnd: r.portEnd, Protocol: r.proto,
 			Mode: modeFromByte(sc.Mode), SessionAffinity: affinityFromByte(sc.Affinity),
+			SourceNAT: sc.Flags&bpfmaps.SvcSNAT != 0,
 		},
 	}
 	for name, b := range backends {

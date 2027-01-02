@@ -86,6 +86,7 @@ type Status struct {
 	VIPPortEnd uint16          `json:"vipPortEnd,omitempty"`
 	Protocol   string          `json:"protocol"`
 	Mode       string          `json:"mode"`
+	SourceNAT  bool            `json:"sourceNAT,omitempty"`
 	Interface  string          `json:"interface"`
 	StartedAt  time.Time       `json:"startedAt"`
 	Backends   []BackendStatus `json:"backends"`
@@ -170,6 +171,10 @@ type Dataplane struct {
 	tunnelSrc4 net.IP
 	tunnelSrc6 net.IP
 
+	// enableSNAT makes the node able to source-NAT (attaches the marking program and installs the
+	// netfilter rule). It is idempotent, and nil when this datapath cannot do it.
+	enableSNAT func() error
+
 	// unclaimed holds the VIPs adopted from a previous run's pinned maps that no reconciler has
 	// programmed since (Kubernetes mode; see PruneUnclaimed). An adopted entry has no spec yet, so
 	// it must not be re-upserted from one (SetBackendWeight skips it).
@@ -197,6 +202,27 @@ func New(cfg config.Config, dp *loader.Datapath) *Dataplane {
 		backendAlloc:  newIDAllocator(bpfmaps.MaxBackends),
 		maglevAlloc:   newExtentAllocator(bpfmaps.MaglevM),
 	}
+}
+
+// SetSNATEnabler supplies what a VIP with sourceNAT needs from the host. Set before Apply.
+func (d *Dataplane) SetSNATEnabler(enable func() error) { d.enableSNAT = enable }
+
+// checkSNATReady refuses a sourceNAT VIP that could not be honoured, rather than programming it
+// without, which would silently leave remote backends' replies bypassing this node.
+func (d *Dataplane) checkSNATReady(vip config.VIP) error {
+	if !vip.SourceNAT {
+		return nil
+	}
+	if vip.Mode != config.ModeNAT {
+		return fmt.Errorf("sourceNAT needs mode nat, not %s", vip.Mode)
+	}
+	if d.enableSNAT == nil {
+		return errors.New("sourceNAT is not available in this datapath")
+	}
+	if err := d.enableSNAT(); err != nil {
+		return fmt.Errorf("enable sourceNAT: %w", err)
+	}
+	return nil
 }
 
 // Apply writes the full static-YAML VIP set into the BPF maps, plus (for
@@ -447,6 +473,9 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 	if err := d.checkTunnelReady(spec); err != nil {
 		return fmt.Errorf("vip %s: %w", key, err)
 	}
+	if err := d.checkSNATReady(spec); err != nil {
+		return fmt.Errorf("vip %s: %w", key, err)
+	}
 	entry, existed := d.services[key]
 	if !existed {
 		id, err := d.serviceAlloc.Alloc(key)
@@ -528,6 +557,9 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 	}
 	if vip.IsRange() {
 		sc.Flags |= bpfmaps.SvcRange
+	}
+	if vip.SourceNAT {
+		sc.Flags |= bpfmaps.SvcSNAT
 	}
 	if err := d.dp.Maps[bpfmaps.MapServiceConfig].Update(&entry.serviceID, &sc, ebpf.UpdateAny); err != nil {
 		return fmt.Errorf("update service_config_map: %w", err)
@@ -1191,6 +1223,7 @@ func (d *Dataplane) Statuses() ([]Status, error) {
 			BGPPeers:       vip.BGPPeers,
 			Protocol:       string(vip.Protocol),
 			Mode:           string(vip.Mode),
+			SourceNAT:      vip.SourceNAT,
 			Interface:      d.cfg.Interface,
 			StartedAt:      d.startedAt,
 			Dropped:        globalDropped,

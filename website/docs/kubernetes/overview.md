@@ -40,6 +40,10 @@ A node runs Kubernetes-managed VIPs **or** static-YAML VIPs, not both.
   [`ServicePolicy`](service-policy.md) asks for), on top of Kubernetes readiness.
 - **Session affinity**: `sessionAffinity: ClientIP` is honoured (no timeout: see the
   [runbook](../operations/runbook.md#kubernetes-service-semantics-session-affinity-and-externaltrafficpolicy)).
+- **The return path**: full-NAT keeps the client address, so an endpoint on another node must send its reply
+  back through the announcing node. If your network does not do that, turn on
+  [source NAT](../core-concepts/forwarding-modes.md#source-nat-sourcenat) (`rivorad.sourceNAT`, or per
+  Service in a `ServicePolicy`).
 - **`externalTrafficPolicy: Local`** is honoured only with BGP on and `rivorad.speaker: false`; otherwise it
   is treated as `Cluster` with a once-per-Service warning. The client address is preserved either way.
 - **Per-Service tuning** (probe, per-source rate limit, endpoint weights, BGP communities and peers) comes

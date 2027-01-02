@@ -91,6 +91,11 @@ type VIP struct {
 	// follows the node-wide rateLimit; set, it replaces that limit for this VIP,
 	// whether or not the node-wide one is enabled.
 	RateLimit VIPRateLimit `yaml:"rateLimit,omitempty"`
+	// SourceNAT, full-NAT only, also rewrites the client's address to this node's own before
+	// forwarding, so a backend's reply comes back through this node wherever the backend runs.
+	// Without it (the default) the backend sees the client's address and its replies must be
+	// routed back through this node by the network.
+	SourceNAT bool `yaml:"sourceNAT,omitempty"`
 	// BGPCommunities are added to the BGP route advertised for this VIP (see BGP.Communities),
 	// for example to tag an anycast VIP for a different upstream policy.
 	BGPCommunities []string `yaml:"bgpCommunities,omitempty"`
@@ -872,6 +877,9 @@ func (c Config) Validate() error {
 		}
 		if len(v.Backends) == 0 {
 			return fmt.Errorf("vip %s:%d: at least one backend is required", v.Address, v.Port)
+		}
+		if v.SourceNAT && v.Mode != ModeNAT {
+			return fmt.Errorf("vip %s:%d: sourceNAT needs mode nat (a %s backend replies to the client directly)", v.Address, v.Port, v.Mode)
 		}
 		if v.IsRange() {
 			if v.PortEnd <= v.Port || v.Port == 0 {
