@@ -74,6 +74,10 @@ that only sets `healthCheck` changes only that.
 - **One policy per Service.** If several target the same Service, the **oldest**
   applies (then the lowest name) and the rest are logged as ignored, so adding a
   second policy never changes what is in force.
+- **Invalid values are refused at apply time.** The CRD checks types, durations (at least 100ms),
+  status ranges, BGP communities and peer addresses, and which probe fields go with which type. On
+  Kubernetes 1.24 the rules that need CEL (the 100ms minimum, the range order and the
+  field/type combinations) are not enforced by the API server.
 - **An invalid policy applies nothing.** A typo in one field must not leave the
   others half-applied with the intended safeguard missing, so `rivorad` logs the
   problem (once per edit) and the Service keeps its defaults.
