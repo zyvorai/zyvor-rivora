@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -85,6 +86,7 @@ func main() {
 		outlierPercent  = flag.Int("outlier-failure-percent", config.DefaultOutlierDetection().FailurePercent, "and the share of attempts they must be")
 		outlierEjection = flag.Duration("outlier-ejection-time", config.DefaultOutlierDetection().EjectionTime, "how long a first ejection lasts")
 		outlierMax      = flag.Int("outlier-max-ejected-percent", config.DefaultOutlierDetection().MaxEjectedPercent, "largest share of a VIP's backends ejected at once (one is always allowed)")
+		flowTableSize   = flag.Uint("flow-table-size", 0, "entries in each flow table (connection affinity and NAT return path, per address family); 0 = 65536. Only used with -kubernetes (static-YAML mode reads flowTableSize from -config)")
 
 		rateLimitOn    = flag.Bool("rate-limit", false, "enable per-source-IP SYN-flood rate limiting; only used with -kubernetes (static-YAML mode reads this from -config's rateLimit section instead)")
 		rateLimitPPS   = flag.Uint64("rate-limit-pps", 0, "per-source-IP new-connection (SYN) packets/sec allowed when -rate-limit is set; only used with -kubernetes")
@@ -176,6 +178,7 @@ func main() {
 				Enabled: *outlierOn, Window: *outlierWindow, MinFailures: *outlierMin,
 				FailurePercent: *outlierPercent, EjectionTime: *outlierEjection, MaxEjectedPercent: *outlierMax,
 			},
+			FlowTableSize: uint32(min(*flowTableSize, math.MaxUint32)),
 			RateLimit: config.RateLimit{
 				Enabled:                   *rateLimitOn,
 				PerSourcePacketsPerSecond: *rateLimitPPS,
@@ -188,6 +191,10 @@ func main() {
 		}
 		if err := cfg.OutlierDetection.Validate(); err != nil {
 			logger.Error("outlier detection flags", "err", err)
+			os.Exit(1)
+		}
+		if err := config.ValidateFlowTableSize(cfg.FlowTableSize); err != nil {
+			logger.Error("-flow-table-size", "err", err)
 			os.Exit(1)
 		}
 		if *rateLimitOn && (*rateLimitPPS == 0 || *rateLimitBurst == 0) {
@@ -248,12 +255,15 @@ func main() {
 		natObj = bpfDirPath(*bpfDir, bpfmaps.ProgTCNATEgress)
 	}
 
-	dp, err := loader.Load(bpfDirPath(*bpfDir, bpfmaps.ProgXDPIngress), natObj)
+	dp, err := loader.Load(bpfDirPath(*bpfDir, bpfmaps.ProgXDPIngress), natObj, cfg.FlowTableSize)
 	if err != nil {
 		logger.Error("load bpf objects", "err", err)
 		os.Exit(1)
 	}
 	defer dp.Close()
+	if len(dp.Resized) > 0 {
+		logger.Info("flow tables resized, entries carried over", "tables", dp.Resized)
+	}
 	dp.Persist = *persistDatapath
 	dp.XDPMode = cfg.XDPMode
 

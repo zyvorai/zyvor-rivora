@@ -50,6 +50,10 @@ rivorad:
     failurePercent: 50
     ejectionTime: 30s
     maxEjectedPercent: 50
+  # flowTableSize is the entries in each flow table (connection affinity and NAT
+  # return path, per address family). 0 = 65536. The memory is allocated up
+  # front; changing it carries the existing flows over.
+  flowTableSize: 0
   # xdpMode is how the XDP program attaches to that interface:
   #   generic  works on any interface, but runs after the driver and forgoes most
   #            of XDP's speed. The default, so nothing changes unless you opt in.

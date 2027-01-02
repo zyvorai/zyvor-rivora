@@ -761,8 +761,12 @@ type Config struct {
 	RateLimit     RateLimit   `yaml:"rateLimit"`
 
 	OutlierDetection OutlierDetection `yaml:"outlierDetection"`
-	BGP              BGP              `yaml:"bgp"`
-	VIPs             []VIP            `yaml:"vips"`
+	// FlowTableSize is the number of entries in each flow table (connection
+	// affinity and NAT return path, one of each per address family); 0 means
+	// 65536. The tables are LRU: the oldest flow goes when one is full.
+	FlowTableSize uint32 `yaml:"flowTableSize,omitempty"`
+	BGP           BGP    `yaml:"bgp"`
+	VIPs          []VIP  `yaml:"vips"`
 }
 
 // HasNATVIP reports whether any of vips forwards in full-NAT mode. rivorad
@@ -796,6 +800,9 @@ func RestartRequired(running, next Config) []string {
 	var changed []string
 	if running.Interface != next.Interface {
 		changed = append(changed, "interface")
+	}
+	if running.FlowTableSize != next.FlowTableSize {
+		changed = append(changed, "flowTableSize")
 	}
 	if running.XDPMode.Effective() != next.XDPMode.Effective() {
 		changed = append(changed, "xdpMode")
@@ -916,11 +923,22 @@ func parsePortRange(s string) (lo, hi uint16, err error) {
 	return uint16(l), uint16(h), nil
 }
 
+// ValidateFlowTableSize accepts 0 (the default) or 1024 to 8388608 entries.
+func ValidateFlowTableSize(n uint32) error {
+	if n != 0 && (n < 1024 || n > 1<<23) {
+		return fmt.Errorf("flowTableSize %d: must be 0 (the default) or from 1024 to %d", n, 1<<23)
+	}
+	return nil
+}
+
 func (c Config) Validate() error {
 	if c.Interface == "" {
 		return fmt.Errorf("interface is required")
 	}
 	if err := c.XDPMode.Validate(); err != nil {
+		return err
+	}
+	if err := ValidateFlowTableSize(c.FlowTableSize); err != nil {
 		return err
 	}
 	if c.RateLimit.Enabled && (c.RateLimit.PerSourcePacketsPerSecond == 0 || c.RateLimit.Burst == 0) {

@@ -315,6 +315,32 @@ drain_scenario() { # drain_scenario <label> <flag or -> <state expected after th
 drain_scenario "forgotten-by-default" "-" healthy
 drain_scenario "kept-with-admin-state-file" "-admin-state-file=${WORK}/admin-state.json" draining
 
+# Changing flowTableSize over pinned maps: without carrying them to new maps the
+# load would fail on the size mismatch.
+resize_scenario() {
+    section "flow table resize across a persisted restart"
+    rm -f "${WORK}"/{READY,GO,STOPPED,RESTARTED,FINALSTOP,FINAL_STOPPED,DETACH,DETACHED,QUIT}
+    cp "$CONFIG" "${CONFIG}.orig"
+    RIVORAD="$RIVORAD" CONFIG="$CONFIG" BPF_DIR="$BPF_DIR" WORK="$WORK" \
+        ip netns exec "$NS_LB" "${WORK}/inner.sh" -persist-datapath resize >/dev/null 2>&1 &
+    INNER_PID=$!
+    wait_for READY 200 || { fail "resize: rivorad never became ready"; tail -20 "${WORK}/rivorad-resize.log"; stop_inner; return 1; }
+    capacity() { ip netns exec "$NS_LB" curl -sf --max-time 3 http://127.0.0.1:9871/metrics | awk '/^rivora_conntrack_capacity/{print $2}' | sort -u | tr '\n' ' '; }
+    wait_traffic || fail "resize: no traffic before"
+    [ "$(capacity)" = "65536 " ] && pass "resize: the default size is 65536" || fail "resize: capacity before = $(capacity)"
+    echo "flowTableSize: 4096" >>"$CONFIG"
+    touch "${WORK}/GO"
+    wait_for RESTARTED 300 || fail "resize: rivorad did not come back"
+    [ "$(capacity)" = "4096 " ] && pass "resize: every flow table now has 4096 entries" || { fail "resize: capacity after = $(capacity)"; tail -20 "${WORK}/rivorad-resize.log"; }
+    grep -q "flow tables resized" "${WORK}/rivorad-resize.log" && pass "resize: the resize is logged" || fail "resize: not logged"
+    wait_traffic && pass "resize: traffic flows afterwards" || fail "resize: no traffic after"
+    touch "${WORK}/FINALSTOP"; wait_for FINAL_STOPPED 200
+    touch "${WORK}/DETACH"; wait_for DETACHED 200
+    touch "${WORK}/QUIT"; wait "$INNER_PID" 2>/dev/null; INNER_PID=""
+    mv "${CONFIG}.orig" "$CONFIG"
+}
+resize_scenario
+
 echo ""
 echo "summary: pass=${PASS} fail=${FAIL}"
 [ "$FAIL" -eq 0 ]

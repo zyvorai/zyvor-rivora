@@ -529,6 +529,12 @@ have no healthy backend.
 
 `connection_affinity_map` (sticky per-flow backend choice) and `nat_reverse_map`
 (full-NAT return path) are fixed-size LRU tables, with separate IPv6 siblings.
+Their size is `flowTableSize` (static config), `rivorad -flow-table-size` or the chart's
+`rivorad.flowTableSize`; 65536 unless set. The kernel allocates them in full up front, so memory grows
+with the setting whether or not it is used, and so does the cost of counting entries for the metrics.
+A change takes a restart, which copies the entries into tables of the new size (the least recently used
+may be lost when shrinking). With `-persist-datapath` the old programs keep forwarding during the
+restart, and flows they record after the copy are re-learned from the client's next packet.
 When one is full the kernel evicts the least-recently-used flow, so a live
 connection can be re-hashed onto a different backend (affinity) or lose its
 un-NAT mapping (nat_reverse) and reset.

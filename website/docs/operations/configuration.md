@@ -38,6 +38,7 @@ vips: []                       # at least one
 | `tunnelSource6` | the interface's global IPv6 address | The same for IPv6 tunnel VIPs. |
 | `healthCheck` | see below | Timing of the active health checker, shared by every VIP. |
 | `rateLimit` | off | Node-wide per-source SYN limit. |
+| `flowTableSize` | `65536` | Entries in each flow table (connection affinity and NAT return path, per address family), 1024 to 8388608. |
 | `bgp` | off | The BGP speaker; see [BGP](bgp.md). |
 | `vips` | **required** | The VIPs this node serves. |
 
@@ -163,7 +164,7 @@ Load-time checks that are easy to trip over (each is reported with the VIP and b
 ## Settings a reload applies
 
 `vips` (including a VIP's backends, weights, probes, affinity and limits) is applied live. `interface`,
-`xdpMode`, `apiListen`, `healthCheck`, `rateLimit`, `tunnelSource(6)` and `bgp` are read once: a reload
+`xdpMode`, `apiListen`, `healthCheck`, `rateLimit`, `flowTableSize`, `tunnelSource(6)` and `bgp` are read once: a reload
 that changes one logs `NOT applied` and names it, and a restart applies it. The first `mode: nat` VIP on a
 node started without any also needs a restart, because the egress program is only loaded when a NAT VIP
 exists at start-up.
