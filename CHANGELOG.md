@@ -17,6 +17,10 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- Full NAT: with two VIPs sharing a backend address and port, a client using the same source port for both
+  broke the first connection. The second now reaches the backend from another source port. New pinned maps
+  `nat_port_map` and `nat_port_map6`; no existing map changes shape. An older `rivorad` does not restore such a
+  port, so translated connections break on a rollback.
 - BGP in Kubernetes: `bgp.routerId`, also the IPv4 next hop, is one value for the whole DaemonSet, so every node
   advertised the same next hop. Left empty it is now each node's own address (it was refused before). If you
   set it in a multi-node cluster, remove it.
