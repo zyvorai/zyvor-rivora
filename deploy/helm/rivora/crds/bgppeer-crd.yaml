@@ -43,6 +43,7 @@ spec:
               properties:
                 address:
                   type: string
+                  pattern: '^([0-9]{1,3}(\.[0-9]{1,3}){3}|[0-9a-fA-F.]*:[0-9a-fA-F:.]*)$'
                   description: The neighbour's IPv4 or IPv6 address.
                 asn:
                   type: integer
