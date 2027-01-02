@@ -198,7 +198,7 @@ def udp(vip, port, size):
     s.sendto(data, (vip, port))
     got, peer = s.recvfrom(65535)
     head, body = got.split(b"\n", 1)
-    if body != data or peer[1] != port: raise OSError("corrupt or wrong source")
+    if body != data or (peer[0], peer[1]) != (vip, port): raise OSError("corrupt, or not from the VIP")
     return head.decode().split()
 mode, vip, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
 if mode in ("tcp", "udp"):
