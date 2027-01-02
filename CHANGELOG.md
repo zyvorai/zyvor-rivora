@@ -25,6 +25,9 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- With a backend down, some new connections were dropped although a healthy backend existed: the Maglev
+  table is now built over the available backends only.
+
 - The `rivorad` image exited at start-up: the kernel rejected its XDP program
   (`symbol "memcmp": unsatisfied program reference`).
 - The chart defaulted to image tag `0.3.0`, which was never published.
