@@ -1050,6 +1050,15 @@ static __always_inline int handle_ipv4(struct xdp_md *ctx, void *data, void *dat
     return XDP_PASS;
 }
 
+/* Compares two IPv6 addresses word by word. Deliberately not __builtin_memcmp: whether clang
+ * expands it inline depends on its version (Debian bookworm's does not), and a left-over call to
+ * "memcmp" makes the object unloadable, which only shows up when the kernel is asked to load it. */
+static __always_inline int addr6_equal(const struct in6_addr *a, const struct in6_addr *b)
+{
+    return ((a->in6_u.u6_addr32[0] ^ b->in6_u.u6_addr32[0]) | (a->in6_u.u6_addr32[1] ^ b->in6_u.u6_addr32[1]) |
+            (a->in6_u.u6_addr32[2] ^ b->in6_u.u6_addr32[2]) | (a->in6_u.u6_addr32[3] ^ b->in6_u.u6_addr32[3])) == 0;
+}
+
 /* IPv6 sibling of handle_v4_icmp: Packet Too Big (path-MTU discovery, which IPv6 relies on
  * far more than IPv4 does since routers never fragment) and the other errors that quote the
  * offending packet. Differences from v4: the checksum of an ICMPv6 message includes a
@@ -1070,7 +1079,7 @@ static __always_inline int handle_v6_icmp(struct xdp_md *ctx, void *data, void *
         return XDP_PASS;
     if (in->nexthdr != IPPROTO_TCP_ && in->nexthdr != IPPROTO_UDP_)
         return XDP_PASS;
-    if (__builtin_memcmp(&in->saddr, &iph->daddr, 16) != 0) /* must have left from the VIP this is addressed to */
+    if (!addr6_equal(&in->saddr, &iph->daddr)) /* must have left from the VIP this is addressed to */
         return XDP_PASS;
     __u16 *ports = (void *)(in + 1);
     if ((void *)(ports + 2) > data_end)
