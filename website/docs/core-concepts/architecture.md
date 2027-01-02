@@ -76,7 +76,8 @@ For each packet arriving on the attached interface, `xdp_ingress` does, in order
    node-wide one, if enabled). Over the limit is a drop, counted per VIP.
 5. **Pick a backend.** If the flow is in `connection_affinity_map` and its backend is healthy, use it.
    Otherwise hash (the 5-tuple, or the source address for `sessionAffinity: clientIP`) into the VIP's slice
-   of the **Maglev table**, skipping unhealthy and draining backends within a bounded probe window, and
+   of the **Maglev table** (skipping, within a bounded probe window, a backend that became unavailable and whose
+   table is not yet rewritten) and
    record the choice in the affinity map. Nothing healthy is a `no_healthy_backend` drop.
 6. **Forward**, by the VIP's mode:
    - **NAT:** rewrite the destination address and port and the checksums, record the flow in
@@ -91,8 +92,10 @@ On the way out, `tc_nat` matches a NAT VIP's reply in `nat_reverse_map` and rest
 
 Maglev consistent hashing spreads flows evenly and, when a backend is added or removed, moves only a small
 share of them. Weights are honoured by giving a backend proportionally more table slots. Each VIP owns a
-contiguous slice of one shared 65,537-slot table, sized to its backend count and rebuilt atomically: a lookup
-sees the old table or the new one, never a mix.
+contiguous slice of one shared 65,537-slot table, sized to its backend count. The slice holds only the backends
+taking new flows, and is rewritten when that set or a weight changes. A move to a larger slice is atomic; a
+rewrite in place goes slot by slot, and a lookup meanwhile may see old and new slots, each checked against the
+backend's health.
 
 ### Health and draining
 

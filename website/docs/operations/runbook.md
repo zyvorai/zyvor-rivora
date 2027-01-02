@@ -283,7 +283,8 @@ vips:
 For `type: LoadBalancer` Services, `rivorad` reads two Service fields.
 
 **`sessionAffinity: ClientIP` is honoured always.** All connections from one client
-address go to the same backend while the backend set is unchanged, and when it
+address go to the same backend while the set of healthy, non-draining backends is
+unchanged, and when it
 changes Maglev moves only a small share of clients. The same behaviour is available
 to static configs as a VIP's `sessionAffinity: clientIP`
 (`config/examples/session-affinity.yaml`). Two differences from Kubernetes to know
@@ -428,7 +429,7 @@ backend. `rivora_vip_dropped_packets_total{vip,reason}` counts real drops:
 | `reason` | What it means | First thing to check |
 | --- | --- | --- |
 | `rate_limited` | A SYN exceeded the per-source limit: the VIP's own `rateLimit` (or its Service's `ServicePolicy`), else the node-wide one. | Is it an attack, or is the limit set too low for legitimate clients? Compare with the source addresses in your flow logs. |
-| `no_healthy_backend` | The VIP matched but every backend in its Maglev probe window is down or draining, so there was nowhere to send it. | `rivora_backend_healthy` for that VIP; the backends themselves, not `rivorad`. |
+| `no_healthy_backend` | The VIP matched but every backend in its Maglev probe window is down or draining, so there was nowhere to send it. Normally that means the VIP has no available backend; a few can also count in the moment before the table is rewritten after a health change. | `rivora_backend_healthy` for that VIP; the backends themselves, not `rivorad`. |
 
 `rivora_vip_unserved_packets_total{vip}` is deliberately **not** a drop. It counts
 packets that matched a VIP but could not be served (no service configuration or

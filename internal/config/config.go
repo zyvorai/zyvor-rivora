@@ -82,7 +82,7 @@ type VIP struct {
 	// SessionAffinity says whether one client sticks to one backend. Unset (or
 	// "none") spreads a client's connections across backends; "clientIP" sends
 	// every connection from a source address to the same backend, for as long as
-	// the backend set is unchanged. It maps Kubernetes' Service.spec.sessionAffinity.
+	// the set of healthy backends is unchanged. It maps Kubernetes' Service.spec.sessionAffinity.
 	SessionAffinity SessionAffinity `yaml:"sessionAffinity,omitempty"`
 	// HealthCheck says how this VIP's backends are probed. Unset means the
 	// default: a TCP connect to the backend's service port, exactly as before.
@@ -147,7 +147,7 @@ const (
 	AffinityNone SessionAffinity = "none"
 	// AffinityClientIP hashes the source address only, so a client's connections all
 	// go to the same backend. Unlike Kubernetes' ClientIP affinity there is no
-	// timeout: it holds while the backend set is stable, and when that changes
+	// timeout: it holds while the set of healthy backends is stable, and when that changes
 	// Maglev moves only a small share of clients.
 	AffinityClientIP SessionAffinity = "clientIP"
 )

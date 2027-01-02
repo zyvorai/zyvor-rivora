@@ -233,7 +233,61 @@ func (d *Dataplane) adoptLocked() (AdoptSummary, error) {
 		}
 		sum.Adopted++
 	}
+	if err := d.reserveOrphansLocked(); err != nil {
+		return sum, err
+	}
 	return sum, nil
+}
+
+// reserveOrphansLocked reserves the ID of every backend in the pinned backend maps that no adopted
+// table names (see Dataplane.orphans). An entry whose ID or address is already claimed is left alone.
+func (d *Dataplane) reserveOrphansLocked() error {
+	reserve := func(id uint32, addr net.IP, port uint16) {
+		name := fmt.Sprintf("%s:%d", addr, port)
+		if _, held := d.backendAlloc.Get(name); held {
+			return
+		}
+		if d.backendAlloc.reserve(name, id) == nil {
+			d.orphans[name] = id
+		}
+	}
+	var id uint32
+	var bi bpfmaps.BackendInfo
+	it := d.dp.Maps[bpfmaps.MapBackend].Iterate()
+	for it.Next(&id, &bi) {
+		ip := make(net.IP, 4)
+		binary.LittleEndian.PutUint32(ip, bi.Addr)
+		reserve(id, ip, htons(bi.Port))
+	}
+	if err := it.Err(); err != nil {
+		return fmt.Errorf("scan backend_map: %w", err)
+	}
+	if m6 := d.dp.Maps[bpfmaps.MapBackend6]; m6 != nil {
+		var bi6 bpfmaps.BackendInfo6
+		it6 := m6.Iterate()
+		for it6.Next(&id, &bi6) {
+			reserve(id, net.IP(bi6.Addr[:]), htons(bi6.Port))
+		}
+		if err := it6.Err(); err != nil {
+			return fmt.Errorf("scan backend_map6: %w", err)
+		}
+	}
+	return nil
+}
+
+// releaseOrphansLocked removes the reserved backends that no VIP asked for, once every VIP that is
+// going to be programmed has been.
+func (d *Dataplane) releaseOrphansLocked() {
+	for name, id := range d.orphans {
+		_ = d.dp.Maps[bpfmaps.MapBackend].Delete(&id)
+		if m6 := d.dp.Maps[bpfmaps.MapBackend6]; m6 != nil {
+			_ = m6.Delete(&id)
+		}
+		down := uint8(bpfmaps.HealthDown)
+		_ = d.dp.Maps[bpfmaps.MapBackendHealth].Update(&id, &down, ebpf.UpdateAny)
+		d.backendAlloc.Release(name)
+		delete(d.orphans, name)
+	}
 }
 
 func (d *Dataplane) adoptOneLocked(r rawVIP) error {
