@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -76,6 +77,7 @@ func buildDesiredVIPs(svc *corev1.Service, slices []*discoveryv1.EndpointSlice, 
 					Backends: backends,
 
 					SessionAffinity: affinity,
+					AffinityTimeout: affinityTimeoutFor(svc),
 					SourceNAT:       sourceNAT,
 					HealthCheck:     opts.Policy.probeSpec(),
 					RateLimit:       opts.Policy.vipRateLimit(),
@@ -109,14 +111,25 @@ type buildOptions struct {
 }
 
 // affinityFor maps Service.spec.sessionAffinity. ClientIP becomes source-address
-// hashing. The Service's timeoutSeconds is not honoured: affinity here holds while
-// the backend set is stable (and moves only a small share of clients when it
-// changes), rather than expiring on a timer.
+// hashing, and affinityTimeoutFor adds the memory that holds it across changes.
 func affinityFor(svc *corev1.Service) config.SessionAffinity {
 	if svc.Spec.SessionAffinity == corev1.ServiceAffinityClientIP {
 		return config.AffinityClientIP
 	}
 	return ""
+}
+
+// affinityTimeoutFor is the sessionAffinityConfig.clientIP.timeoutSeconds of the
+// Service, which the API server defaults to 3 hours.
+func affinityTimeoutFor(svc *corev1.Service) time.Duration {
+	if svc.Spec.SessionAffinity != corev1.ServiceAffinityClientIP {
+		return 0
+	}
+	seconds := int32(corev1.DefaultClientIPServiceAffinitySeconds)
+	if c := svc.Spec.SessionAffinityConfig; c != nil && c.ClientIP != nil && c.ClientIP.TimeoutSeconds != nil {
+		seconds = *c.ClientIP.TimeoutSeconds
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 // ingressIPs returns every LoadBalancer ingress IP (IPv4 and IPv6), in
