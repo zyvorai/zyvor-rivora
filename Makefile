@@ -160,6 +160,10 @@ selftest-udpcheck:
 selftest-outlier:
 	bash scripts/selftest-outlier.sh
 
+# Needs docker, kind, kubectl and helm, not root; not part of selftest-all.
+selftest-cluster:
+	bash scripts/selftest-cluster.sh
+
 selftest-apiauth:
 	bash scripts/selftest-apiauth.sh
 

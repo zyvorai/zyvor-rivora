@@ -36,6 +36,10 @@ Both announce a VIP; pick one per deployment.
 
 Accept `/32` (and `/128`) routes from the nodes and enable ECMP so it uses more than one next hop. The
 nodes' next hop is their `routerId` (IPv4) or `ipv6NextHop`, so those must be reachable from the router.
+
+In Kubernetes, **leave `bgp.routerId` empty** (also in a `configSecret` file): each node then uses its own
+address (`status.hostIP`). A configured value is the same on every node, so the router sees one next hop
+instead of several and ECMP does not spread. `ipv6NextHop` cannot be derived this way and is still one value.
 Configure BFD on the router too if a peer has `bfd: true`. Use `multihop` when the router is more than one hop
 from the node, and TCP MD5 (`password`) if the session crosses a network you do not control.
 
