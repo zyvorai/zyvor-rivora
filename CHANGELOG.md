@@ -17,6 +17,11 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- `rivora-controller` gave a `LoadBalancer` Service one address whatever its IP families: `RequireDualStack`
+  got IPv4 only, and an IPv6 Service on a mixed pool could get IPv4. It now assigns one per family in
+  `spec.ipFamilies`, and replaces an address of a family the Service does not have. A `RequireDualStack`
+  Service stays without a new address until both families are available. A Gateway and a Service with the
+  same namespace and name no longer share an allocation.
 - BGP in Kubernetes: `bgp.routerId`, also the IPv4 next hop, is one value for the whole DaemonSet, so every node
   advertised the same next hop. Left empty it is now each node's own address (it was refused before). If you
   set it in a multi-node cluster, remove it.
