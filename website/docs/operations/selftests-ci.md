@@ -25,6 +25,7 @@ or `tcpdump`. Run one with `sudo ./scripts/selftest-X.sh`, or `make selftest-X`.
 | `make selftest-vipratelimit` | Per-VIP limits: own limit, isolation between VIPs, override of the node-wide limit, reload lifts it; IPv4 and IPv6 |
 | `make selftest-drops` | Per-reason drop counters: `rate_limited`, `no_healthy_backend`, `unserved` |
 | `make selftest-httpcheck` | HTTP probes: an open port with a failing app is marked down; reload; a bad config is rejected |
+| `make selftest-outlier` | Passive outlier detection: refused and unanswered connections eject a backend that passes its probe, IPv4 and IPv6, and it returns. |
 | `make selftest-udpcheck` | UDP VIPs: a UDP-only backend is not marked down, a dead one is (ICMP), `send`/`expect`, and a backend shared with a TCP VIP. |
 | `make selftest-grpccheck` | gRPC probes and per-VIP timing: `NOT_SERVING` with an open port is marked down on the VIP's own interval; reloads of the service name and interval; bad config (needs Go) |
 | `make selftest-portrange` | Port-range VIPs: TCP and UDP, NAT and DSR, IPv4 and IPv6, exact-port precedence, reload, adoption after restart |

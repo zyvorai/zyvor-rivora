@@ -308,6 +308,8 @@ func renderBackends(out io.Writer, bs []dataplane.BackendStatus, format string) 
 		}
 		if b.AdminDraining {
 			state += " (operator)"
+		} else if b.Ejected {
+			state += " (ejected)"
 		}
 		if withVIP {
 			fmt.Fprintf(w, "%s\t", b.VIP)

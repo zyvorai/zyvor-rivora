@@ -342,6 +342,9 @@ jobs:
     - name: UDP health check selftest (UDP-only backend, ICMP, send/expect)
       if: ${{ !cancelled() }}
       run: sudo bash scripts/selftest-udpcheck.sh
+    - name: Passive outlier detection selftest (refused and unanswered connections, IPv4 + IPv6)
+      if: ${{ !cancelled() }}
+      run: sudo bash scripts/selftest-outlier.sh
     - name: API auth selftest (roles, key rotation, failure metric, cert pinning, bad key config)
       if: ${{ !cancelled() }}
       run: sudo bash scripts/selftest-apiauth.sh

@@ -65,6 +65,19 @@ Only TCP SYNs are limited; established connections and UDP are not. Each CPU kee
 the configured rate is divided by the CPU count to approximate the intended global rate. A VIP's own
 `rateLimit` **replaces** this for that VIP.
 
+### `outlierDetection`
+
+Passive health checking, from real connections. See the [runbook](runbook.md#passive-outlier-detection).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Turn it on. |
+| `window` | `10s` | How far back failures are counted. At least `1s`. |
+| `minFailures` | `5` | Failed connection attempts within the window needed to eject. |
+| `failurePercent` | `50` | And the share of all attempts they must be. |
+| `ejectionTime` | `30s` | Length of a first ejection. Repeated ones grow, up to ten times. |
+| `maxEjectedPercent` | `50` | Largest share of one VIP's backends ejected at once. One is always allowed; the last healthy backend is never ejected. |
+
 ## `vips[]`
 
 One entry per virtual IP, port and protocol.

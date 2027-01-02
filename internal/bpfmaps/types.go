@@ -40,6 +40,11 @@ const (
 	MapAffinityTimeout = "affinity_timeout_map"
 	MapAffinityMember  = "affinity_member_map"
 
+	// Passive outlier detection (bpf/rivora_outlier.h). The two SYN tracking
+	// maps are only ever read by the datapath.
+	MapOutlierConfig = "outlier_config_map"
+	MapOutlierStats  = "outlier_stats_map"
+
 	// MapTunnelConfig holds the outer-header source address of the tunnel modes.
 	MapTunnelConfig = "tunnel_config_map"
 
@@ -303,4 +308,11 @@ const MaxAffinityMembers = 16384
 type AffinityMember struct {
 	ServiceID uint32
 	BackendID uint32
+}
+
+// OutlierStats mirrors struct outlier_stats (PERCPU: sum across CPUs).
+type OutlierStats struct {
+	Attempts   uint64
+	Unanswered uint64
+	Refused    uint64
 }

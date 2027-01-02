@@ -40,6 +40,16 @@ rivorad:
   # persistAdminState keeps operator drains and weight overrides (rivoractl
   # drain/weight) across pod restarts, in /var/lib/rivora on each node.
   persistAdminState: false
+  # outlierDetection ejects a backend whose real TCP connections are refused or
+  # go unanswered, for ejectionTime (longer each time in a row). It complements
+  # the probes: see the runbook. Off by default.
+  outlierDetection:
+    enabled: false
+    window: 10s
+    minFailures: 5
+    failurePercent: 50
+    ejectionTime: 30s
+    maxEjectedPercent: 50
   # xdpMode is how the XDP program attaches to that interface:
   #   generic  works on any interface, but runs after the driver and forgoes most
   #            of XDP's speed. The default, so nothing changes unless you opt in.

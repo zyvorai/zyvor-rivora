@@ -27,6 +27,7 @@ func TestStructSizesMatchCABI(t *testing.T) {
 		{"NATReverseVal", unsafe.Sizeof(NATReverseVal{}), 8},
 		{"LBStats", unsafe.Sizeof(LBStats{}), 24},
 		{"AffinityMember", unsafe.Sizeof(AffinityMember{}), 8},
+		{"OutlierStats", unsafe.Sizeof(OutlierStats{}), 24},
 		{"DropStats", unsafe.Sizeof(DropStats{}), 24},
 		{"RLConfig", unsafe.Sizeof(RLConfig{}), 24},
 		{"RLBucket", unsafe.Sizeof(RLBucket{}), 16},
