@@ -261,6 +261,17 @@ jobs:
       with:
         name: bpf-objects
         path: bpf/*.o
+  # Builds the rivorad image exactly as release.yml does and starts it, so the kernel loads the BPF
+  # objects compiled by the image's own clang. The bpf job above uses the runner's clang, which can
+  # accept source that the image's compiler turns into an unloadable object.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7
+    - run: docker build -f Dockerfile.rivorad -t rivorad:ci .
+    - name: The image loads and attaches its BPF programs
+      run: bash scripts/selftest-image.sh rivorad:ci
   integration:
     needs: [go, bpf]
     runs-on: ubuntu-latest
