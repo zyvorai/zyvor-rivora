@@ -197,6 +197,8 @@ gatewayClass:
 bgp:
   enabled: false
   asn: 0
+  # routerId is also the IPv4 next hop. Leave it empty on more than one node:
+  # each then uses its own address. A value here is the same on every node.
   routerId: ""
   ipv6NextHop: ""
   # peers:
