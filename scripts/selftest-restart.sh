@@ -284,6 +284,37 @@ else
     fail "persisted: restart did not hot-swap both links: $(grep 'hot_swapped=' "${WORK}/rivorad-persisted.log" | tail -1)"
 fi
 
+# Does an operator's drain survive a restart? Without -admin-state-file it is
+# forgotten (which shows the check can tell), with it the backend stays drained.
+api() { ip netns exec "$NS_LB" curl -sf --max-time 3 "$@"; }
+backend_field() { # backend_field <address> <json key>
+    api http://127.0.0.1:9870/api/v1/vips | python3 -c '
+import json, sys
+print(next((b.get(sys.argv[2], "") for v in json.load(sys.stdin) for b in v["backends"] if b["address"] == sys.argv[1]), "missing"))
+' "$1" "$2"
+}
+drain_scenario() { # drain_scenario <label> <flag or -> <state expected after the restart>
+    local label="$1" id
+    section "drain: ${label}"
+    rm -f "${WORK}"/{READY,GO,STOPPED,RESTARTED,FINALSTOP,FINAL_STOPPED,DETACH,DETACHED,QUIT}
+    RIVORAD="$RIVORAD" CONFIG="$CONFIG" BPF_DIR="$BPF_DIR" WORK="$WORK" \
+        ip netns exec "$NS_LB" "${WORK}/inner.sh" "$2" "drain-${label}" >/dev/null 2>&1 &
+    INNER_PID=$!
+    wait_for READY 200 || { fail "${label}: rivorad never became ready"; tail -20 "${WORK}/rivorad-drain-${label}.log"; stop_inner; return 1; }
+    id=$(backend_field 10.78.0.11 id)
+    api -X POST -H 'Content-Type: application/json' "http://127.0.0.1:9870/api/v1/backends/${id}/drain" >/dev/null \
+        && [ "$(backend_field 10.78.0.11 state)" = draining ] || fail "${label}: could not drain backend ${id}"
+    touch "${WORK}/GO"
+    wait_for RESTARTED 300 || fail "${label}: rivorad did not come back after restart"
+    local got; got=$(backend_field 10.78.0.11 state)
+    [ "$got" = "$3" ] && pass "${label}: after the restart the drained backend is ${got}" || fail "${label}: after the restart the backend is '${got}', want $3"
+    touch "${WORK}/FINALSTOP"; wait_for FINAL_STOPPED 200
+    touch "${WORK}/DETACH"; wait_for DETACHED 200
+    touch "${WORK}/QUIT"; wait "$INNER_PID" 2>/dev/null; INNER_PID=""
+}
+drain_scenario "forgotten-by-default" "-" healthy
+drain_scenario "kept-with-admin-state-file" "-admin-state-file=${WORK}/admin-state.json" draining
+
 echo ""
 echo "summary: pass=${PASS} fail=${FAIL}"
 [ "$FAIL" -eq 0 ]

@@ -26,8 +26,8 @@ Notable changes per release. How to move between releases:
 
 - `healthCheck.type: udp` with optional `send` and `expect`, in a static config and in `ServicePolicy`
   (apply the CRDs by hand).
-- `vips[].affinityTimeout` (static config): the same memory for `sessionAffinity: clientIP`. Unset keeps the
-  stateless behaviour. New pinned BPF maps only; no existing map changes shape.
+
+
 - gRPC health checks over TLS: `healthCheck.type: grpcs`, in a static config and in `ServicePolicy`. The
   certificate is not verified; `host` sets the SNI. Apply the CRDs by hand before using it in Kubernetes.
 

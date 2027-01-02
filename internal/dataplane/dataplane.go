@@ -186,6 +186,8 @@ type Dataplane struct {
 	// connections pinned to it. releaseOrphansLocked removes those nothing asks for.
 	orphans map[string]uint32
 
+	admin adminStore // drains and weight overrides kept across restarts
+
 	startup StartupSummary
 }
 
@@ -489,6 +491,7 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 		d.resetDropStatsLocked(id)
 	}
 
+	d.restoreWeightsLocked(key, entry)
 	vip := entry.applyWeightOverrides(spec)
 	desired := make(map[string]config.Backend, len(vip.Backends))
 	for _, b := range vip.Backends {
@@ -578,6 +581,7 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 	entry.vipSpec = spec
 	entry.vip = vip
 	delete(d.unclaimed, key)
+	d.claimedAdminStateLocked(key, entry)
 	return nil
 }
 
@@ -894,6 +898,7 @@ func (d *Dataplane) acquireBackendLocked(name string, b config.Backend) (uint32,
 	if !exists {
 		ip := net.ParseIP(b.Address)
 		st = &backendState{address: b.Address, port: b.Port, isV4: ip != nil && ip.To4() != nil, probeHealthy: true}
+		st.adminDraining = d.admin.pendingDrains[name]
 		d.backendStates[id] = st
 	}
 	st.refCount++
@@ -1022,6 +1027,7 @@ func (d *Dataplane) removeVIPLocked(key string) error {
 	}
 
 	delete(d.unclaimed, key)
+	delete(d.admin.pendingWeights, key)
 	_ = d.vipMapDelete(entry.vip)
 	var zero bpfmaps.ServiceConfig
 	_ = d.dp.Maps[bpfmaps.MapServiceConfig].Update(&entry.serviceID, &zero, ebpf.UpdateAny)
@@ -1034,6 +1040,7 @@ func (d *Dataplane) removeVIPLocked(key string) error {
 	}
 	d.serviceAlloc.Release(key)
 	delete(d.services, key)
+	d.saveAdminStateLocked()
 	return nil
 }
 
@@ -1105,6 +1112,16 @@ func (d *Dataplane) SetBackendAdminDraining(backendID uint32, draining bool) err
 		return fmt.Errorf("backend %d: %w", backendID, ErrBackendNotFound)
 	}
 	st.adminDraining = draining
+	if !draining {
+		for _, entry := range d.services {
+			for name, id := range entry.backendIDs {
+				if id == backendID {
+					delete(d.admin.pendingDrains, name)
+				}
+			}
+		}
+	}
+	d.saveAdminStateLocked()
 	return d.applyHealthLocked(backendID)
 }
 
