@@ -5,6 +5,8 @@ package dataplane
 import (
 	"fmt"
 	"sort"
+
+	"github.com/zyvorai/rivora/internal/maglev"
 )
 
 // extent is a (offset, size) range within the single flat maglev_table —
@@ -14,13 +16,8 @@ type extent struct {
 	size   uint32
 }
 
-// maglevSizeClasses are the extent sizes a VIP can be allocated, smallest
-// class that comfortably fits its backend count. Maglev's own distribution
-// quality needs the table size well above 100x the backend count (see
-// internal/maglev's doc comment); fixed classes (rather than exact sizing)
-// give ordinary pod-scaling headroom to stay in the same extent instead of
-// triggering a reallocation on every replica-count change.
-var maglevSizeClasses = []uint32{1031, 4099, 16411, 65537}
+// maglevSizeClasses are the extent sizes a VIP is normally allocated (see maglev.TableSize).
+var maglevSizeClasses = maglev.SizeClasses()
 
 // maglevClassFor returns the smallest size class that fits backendCount
 // backends with good Maglev distribution.
@@ -28,28 +25,9 @@ func maglevClassFor(backendCount int) uint32 {
 	return maglevClassForWeight(backendCount, 0)
 }
 
-// maglevClassForWeight is maglevClassFor for weighted backends: BuildTable
-// gives each backend one virtual entry per unit of weight and requires the
-// table to be larger than their total, so the class must also exceed
-// totalWeight (with 2x headroom for distribution quality).
+// maglevClassForWeight is maglevClassFor for weighted backends.
 func maglevClassForWeight(backendCount int, totalWeight uint64) uint32 {
-	w := uint64(backendCount) * 100
-	if t := totalWeight * 2; t > w {
-		w = t
-	}
-	want := uint32(w)
-	if w > uint64(maglevSizeClasses[len(maglevSizeClasses)-1]) {
-		want = maglevSizeClasses[len(maglevSizeClasses)-1]
-	}
-	if want < 1024 {
-		want = 1024
-	}
-	for _, c := range maglevSizeClasses {
-		if c >= want {
-			return c
-		}
-	}
-	return maglevSizeClasses[len(maglevSizeClasses)-1]
+	return maglev.TableSize(backendCount, totalWeight)
 }
 
 // extentAllocator is a first-fit, coalescing allocator over [0, total) —
@@ -99,4 +77,13 @@ func (a *extentAllocator) Free(e extent) {
 		}
 	}
 	a.free = merged
+}
+
+// largestFree returns the size of the largest free extent.
+func (a *extentAllocator) largestFree() uint32 {
+	var n uint32
+	for _, e := range a.free {
+		n = max(n, e.size)
+	}
+	return n
 }

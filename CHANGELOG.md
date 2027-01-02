@@ -7,6 +7,10 @@ Notable changes per release. How to move between releases:
 
 ### Before you upgrade
 
+- **The shared Maglev table is now 4,222,976 slots** (was 65,537): about 32 MiB of kernel memory per node,
+  charged to `rivorad`'s memory limit on kernel 5.11 and later. `maglev_table` and `affinity_timeout_map`
+  change size; both are rebuilt at start-up with their entries carried over. **Rolling back** needs
+  `/sys/fs/bpf/rivora-lb` removed first: an older `rivorad` does not start on the larger maps.
 - **A Service with `sessionAffinity: ClientIP` now honours `timeoutSeconds`** (3 hours unless set): a client
   keeps its backend while the endpoints change, so a new pod does not take over existing clients until they have
   been idle that long. The memory is per node. With several nodes behind BGP ECMP, a client whose connections
@@ -17,6 +21,15 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- A node held about 63 VIPs, not the documented 4096: the next one made start-up fail while `rivoractl
+  validate` passed. Past 1024 VIPs `affinity_timeout_map` would also have failed. All 4096 now fit when each
+  has at most 10 backends ([capacity](website/docs/operations/configuration.md#capacity)), and `validate`
+  refuses what does not fit.
+- A reload or Kubernetes update that could not get a larger Maglev slice, or a new backend ID, left the VIP
+  sending to backends it no longer had. The table is now always rebuilt over the current backends.
+- BGP with `bfd: true` against a router that holds BGP down while BFD is down (FRR): BFD only started once
+  BGP was established, so after `rivorad` died or lost the network the two waited for each other until the
+  router was reset. BFD now starts with the peer.
 - Gateway API status: route and listener conditions were never updated after they were first written (a
   route stayed `ResolvedRefs: False` after it was corrected).
 - A Service without a `ServicePolicy` that shared pods with one that had a `healthCheck` could replace that

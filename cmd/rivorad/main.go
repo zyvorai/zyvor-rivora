@@ -276,7 +276,7 @@ func main() {
 	}
 	defer dp.Close()
 	if len(dp.Resized) > 0 {
-		logger.Info("flow tables resized, entries carried over", "tables", dp.Resized)
+		logger.Info("pinned tables resized, entries carried over", "tables", dp.Resized)
 	}
 	dp.Persist = *persistDatapath
 	dp.XDPMode = cfg.XDPMode
@@ -321,6 +321,7 @@ func main() {
 	}
 
 	plane := dataplane.New(cfg, dp)
+	plane.SetLogger(logger)
 	if *adminStateFile != "" {
 		if err := plane.LoadAdminState(*adminStateFile, func(err error) {
 			logger.Error("drains and weight overrides will not survive a restart", "err", err)

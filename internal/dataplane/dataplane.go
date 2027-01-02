@@ -20,6 +20,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net"
 	"reflect"
@@ -189,6 +190,18 @@ type Dataplane struct {
 	admin adminStore // drains and weight overrides kept across restarts
 
 	startup StartupSummary
+
+	logger *slog.Logger // nil: nothing is logged
+}
+
+// SetLogger sets where the datapath reports VIPs it could only serve in a degraded way. Set
+// before Apply.
+func (d *Dataplane) SetLogger(logger *slog.Logger) { d.logger = logger }
+
+func (d *Dataplane) warn(msg string, args ...any) {
+	if d.logger != nil {
+		d.logger.Warn(msg, args...)
+	}
 }
 
 func New(cfg config.Config, dp *loader.Datapath) *Dataplane {
@@ -510,16 +523,20 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 		delete(entry.backendIDs, name)
 		backendSetChanged = true
 	}
+	// A backend that cannot be added must not stop the update: the ones removed above still have
+	// to leave the table.
+	var errs []error
 	for name, b := range desired {
 		if id, already := entry.backendIDs[name]; already {
 			if err := d.writeBackendInfoLocked(id, b); err != nil {
-				return err
+				errs = append(errs, fmt.Errorf("vip %s: %w", key, err))
 			}
 			continue
 		}
 		id, err := d.acquireBackendLocked(name, b)
 		if err != nil {
-			return fmt.Errorf("vip %s: %w", key, err)
+			errs = append(errs, fmt.Errorf("vip %s: %w", key, err))
+			continue
 		}
 		entry.backendIDs[name] = id
 		backendSetChanged = true
@@ -539,8 +556,12 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 		}
 	}
 
-	if backendSetChanged || weightsChanged || !existed || entry.tableMembers != d.tableMembersKeyLocked(entry) {
-		if err := d.rebuildMaglevLocked(entry, desired); err != nil {
+	if backendSetChanged || weightsChanged || !existed || entry.tableMembers != d.tableMembersKeyLocked(entry) ||
+		entry.extent.size < maglevSizeLocked(entry, desired) {
+		if err := d.rebuildMaglevLocked(entry, desired, true); err != nil {
+			if !existed {
+				d.discardNewLocked(key, entry)
+			}
 			return fmt.Errorf("vip %s: %w", key, err)
 		}
 	}
@@ -581,11 +602,24 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 		return fmt.Errorf("vip %s: %w", key, err)
 	}
 
-	entry.vipSpec = spec
 	entry.vip = vip
+	if len(errs) > 0 {
+		delete(d.unclaimed, key)
+		return errors.Join(errs...) // the spec is not recorded, so a reload tries again
+	}
+	entry.vipSpec = spec
 	delete(d.unclaimed, key)
 	d.claimedAdminStateLocked(key, entry)
 	return nil
+}
+
+// discardNewLocked undoes a new VIP that could not be given a table. It was never in vip_map.
+func (d *Dataplane) discardNewLocked(key string, entry *serviceEntry) {
+	for name, id := range entry.backendIDs {
+		d.releaseBackendLocked(name, id)
+	}
+	d.serviceAlloc.Release(key)
+	delete(d.services, key)
 }
 
 // PruneUnclaimed removes every VIP adopted at start-up that no UpsertVIP has claimed since, and
@@ -792,62 +826,77 @@ func (d *Dataplane) refreshTablesLocked(backendID uint32) error {
 		if entry.tableMembers == d.tableMembersKeyLocked(entry) {
 			continue
 		}
-		desired := make(map[string]config.Backend, len(entry.vip.Backends))
-		for _, b := range entry.vip.Backends {
-			desired[backendName(b)] = b
-		}
-		// A larger extent means an earlier UpsertVIP failed part-way; leave it to the next one,
-		// which also points service_config at the new extent.
-		if maglevSizeLocked(entry, desired) > entry.extent.size {
+		if entry.extent.size == 0 {
 			continue
 		}
-		if err := d.rebuildMaglevLocked(entry, desired); err != nil {
+		// In place: only UpsertVIP moves a table, since it also points service_config at it.
+		if err := d.rebuildMaglevLocked(entry, desiredBackends(entry.vip), false); err != nil {
 			errs = append(errs, fmt.Errorf("vip %s: %w", key, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// rebuildMaglevLocked rebuilds entry's slice of maglev_table for its
-// available backends and their weights, reusing its existing extent if the
-// backend count still fits that extent's size class, otherwise allocating
-// a new extent, writing the new table into it, and only then (the atomic
-// cutover) and only after that succeeds freeing the old one — so a lookup
-// mid-rebuild either sees the fully-old or fully-new (offset, table)
-// pair, never a mix. desired is this call's freshly-computed "addr:port"
-// -> config.Backend map (built by UpsertVIP) — weight is read from it
-// rather than from any shared/global state, since the same backend can
+// desiredBackends indexes vip's backends by name.
+func desiredBackends(vip config.VIP) map[string]config.Backend {
+	desired := make(map[string]config.Backend, len(vip.Backends))
+	for _, b := range vip.Backends {
+		desired[backendName(b)] = b
+	}
+	return desired
+}
+
+// rebuildMaglevLocked rebuilds entry's slice of maglev_table for its available backends and
+// their weights. With mayMove, a VIP that has outgrown its extent gets a new one (see
+// placeTableLocked): the table is written there first and the old extent freed only after, so a
+// lookup sees either the old (offset, table) pair or the new one. The caller then has to point
+// service_config at it. desired is this call's freshly-computed "addr:port" -> config.Backend
+// map: weight is read from it rather than from any shared state, since the same backend can
 // carry a different weight in a different VIP's table.
-func (d *Dataplane) rebuildMaglevLocked(entry *serviceEntry, desired map[string]config.Backend) error {
+func (d *Dataplane) rebuildMaglevLocked(entry *serviceEntry, desired map[string]config.Backend, mayMove bool) error {
+	if len(entry.backendIDs) == 0 {
+		entry.table, entry.tableMembers = nil, "" // backend_count 0: nothing reads the table
+		return nil
+	}
+	want := maglevSizeLocked(entry, desired)
+	target, moved := entry.extent, false
+	if mayMove {
+		var err error
+		if target, moved, err = d.placeTableLocked(entry, len(entry.backendIDs), want); err != nil {
+			return err
+		}
+		if target.size < want {
+			d.warn("the maglev table is full: this VIP has a smaller slice than it needs, so its flows are spread less evenly",
+				"vip", vipKeyString(entry.vip), "slots", target.size, "wanted", want)
+		}
+	}
+	if err := d.writeTableLocked(entry, target, moved, desired); err != nil {
+		if moved {
+			d.maglevAlloc.Free(target)
+		}
+		return err
+	}
+	return nil
+}
+
+// writeTableLocked builds entry's table over target and records it. fresh says target holds
+// nothing this VIP wrote. On success an extent entry moved out of is freed.
+func (d *Dataplane) writeTableLocked(entry *serviceEntry, target extent, fresh bool, desired map[string]config.Backend) error {
 	names := d.tableMembersLocked(entry)
+	members := strings.Join(names, ",")
 
 	backends := make([]maglev.Backend, len(names))
 	for i, name := range names {
 		backends[i] = maglev.Backend{Name: name, Weight: desired[name].Weight}
 	}
-
-	size := maglevSizeLocked(entry, desired)
-	needNewExtent := entry.extent.size == 0 || size > entry.extent.size
-	target := entry.extent
-	if needNewExtent {
-		ext, err := d.maglevAlloc.Alloc(size)
-		if err != nil {
-			return err
-		}
-		target = ext
-	}
-
-	table, err := maglev.BuildTable(int(target.size), backends)
+	table, err := maglev.BuildTable(int(target.size), maglev.FitWeights(backends, int(target.size)))
 	if err != nil {
-		if needNewExtent {
-			d.maglevAlloc.Free(target)
-		}
 		return fmt.Errorf("build maglev table: %w", err)
 	}
 
 	// Only the slots that differ from what this VIP last wrote need a syscall.
 	previous := entry.table
-	if needNewExtent || len(previous) != len(table) {
+	if fresh || len(previous) != len(table) {
 		previous = nil
 	}
 	written := make([]uint32, len(table))
@@ -860,9 +909,6 @@ func (d *Dataplane) rebuildMaglevLocked(entry *serviceEntry, desired map[string]
 			continue
 		}
 		if err := maglevMap.Update(&globalSlot, &bid, ebpf.UpdateAny); err != nil {
-			if needNewExtent {
-				d.maglevAlloc.Free(target)
-			}
 			entry.table, entry.tableMembers = nil, ""
 			return fmt.Errorf("update maglev_table[%d]: %w", globalSlot, err)
 		}
@@ -870,8 +916,8 @@ func (d *Dataplane) rebuildMaglevLocked(entry *serviceEntry, desired map[string]
 
 	old := entry.extent
 	entry.extent = target
-	entry.table, entry.tableMembers = written, strings.Join(names, ",")
-	if needNewExtent && old.size > 0 {
+	entry.table, entry.tableMembers = written, members
+	if fresh && old.size > 0 && old.offset != target.offset {
 		d.maglevAlloc.Free(old)
 	}
 	return nil
@@ -895,10 +941,12 @@ func (d *Dataplane) acquireBackendLocked(name string, b config.Backend) (uint32,
 	}
 	st.refCount++
 
-	if err := d.writeBackendInfoLocked(id, b); err != nil {
-		return 0, err
+	err = d.writeBackendInfoLocked(id, b)
+	if err == nil {
+		err = d.writeHealthLocked(id)
 	}
-	if err := d.writeHealthLocked(id); err != nil {
+	if err != nil {
+		d.releaseBackendLocked(name, id)
 		return 0, err
 	}
 	return id, nil
@@ -1157,6 +1205,9 @@ func (d *Dataplane) SetBackendWeight(backendID uint32, vipKey string, weight uin
 			// Adopted at start-up and not yet reconciled: there is no spec to rebuild from.
 			waiting = key
 			continue
+		}
+		if entry.vipSpec.Address == "" {
+			continue // its last update failed part-way; there is no spec to rebuild from
 		}
 		for name, id := range entry.backendIDs {
 			if id == backendID {

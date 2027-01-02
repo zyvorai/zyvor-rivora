@@ -68,3 +68,43 @@ func TestResizePinnedKeepsEntries(t *testing.T) {
 		t.Fatalf("absent pin: %v %v", m, err)
 	}
 }
+
+// An older build's maglev_table is smaller. Its slots keep their indexes, which the pinned
+// service_config offsets refer to.
+func TestResizePinnedGrowsArray(t *testing.T) {
+	dir := fmt.Sprintf("/sys/fs/bpf/rivora-test-array-%d", os.Getpid())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Skipf("no bpffs here: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	spec := &ebpf.MapSpec{Name: "maglev_table", Type: ebpf.Array, KeySize: 4, ValueSize: 4, MaxEntries: 65537}
+	old, err := ebpf.NewMap(spec)
+	if err != nil {
+		t.Skipf("cannot create maps here: %v", err)
+	}
+	defer old.Close()
+	if err := old.Pin(dir + "/maglev_table"); err != nil {
+		t.Skipf("cannot pin here: %v", err)
+	}
+	for _, i := range []uint32{0, 1, 1031, 65536} {
+		if err := old.Put(i, i+7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := spec.Copy()
+	want.MaxEntries = 4096 * 1031
+	m, resized, err := resizePinned(dir, "maglev_table", want)
+	if err != nil || !resized {
+		t.Fatalf("resized=%v err=%v", resized, err)
+	}
+	defer m.Close()
+	for _, i := range []uint32{0, 1, 1031, 65536} {
+		var v uint32
+		if err := m.Lookup(i, &v); err != nil || v != i+7 {
+			t.Errorf("slot %d = %d, %v", i, v, err)
+		}
+	}
+	if !grownTables["maglev_table"] {
+		t.Error("maglev_table is not carried over on upgrade")
+	}
+}
