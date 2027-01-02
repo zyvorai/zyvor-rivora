@@ -60,8 +60,8 @@ rivorad:
   speaker: true
   # Kubernetes Service semantics, by mode:
   #  - sessionAffinity: ClientIP is honoured always: a client's connections all go to
-  #    one backend while the backend set is stable (the Service's timeoutSeconds is
-  #    not honoured; there is no timer).
+  #    one backend, kept across endpoint changes until it has been idle for the
+  #    Service's timeoutSeconds (3 hours unless set). Each node remembers its own.
   #  - externalTrafficPolicy: Local is honoured ONLY with bgp.enabled=true AND
   #    speaker=false. The L2 speaker answers ARP/NDP from one elected node whether or
   #    not it runs the Service's pods, so honouring Local there could blackhole it; in

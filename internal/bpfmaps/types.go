@@ -35,6 +35,11 @@ const (
 	MapNATReverse6         = "nat_reverse_map6"
 	MapRateLimitBuckets6   = "rl_buckets_map6"
 
+	// Timed sessionAffinity: clientIP. The two client tables are only ever
+	// used by the datapath.
+	MapAffinityTimeout = "affinity_timeout_map"
+	MapAffinityMember  = "affinity_member_map"
+
 	// MapTunnelConfig holds the outer-header source address of the tunnel modes.
 	MapTunnelConfig = "tunnel_config_map"
 
@@ -289,4 +294,13 @@ type NATReverseVal6 struct {
 // wrapper.
 type Addr6Key struct {
 	Addr [16]byte
+}
+
+// MaxAffinityMembers mirrors the max_entries of affinity_member_map.
+const MaxAffinityMembers = 16384
+
+// AffinityMember mirrors struct affinity_member.
+type AffinityMember struct {
+	ServiceID uint32
+	BackendID uint32
 }

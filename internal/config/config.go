@@ -85,6 +85,10 @@ type VIP struct {
 	// every connection from a source address to the same backend, for as long as
 	// the set of healthy backends is unchanged. It maps Kubernetes' Service.spec.sessionAffinity.
 	SessionAffinity SessionAffinity `yaml:"sessionAffinity,omitempty"`
+	// AffinityTimeout, with sessionAffinity: clientIP, also remembers each
+	// client's backend, so it keeps it while the backend set changes, until it
+	// has opened no connection for this long. Unset: no memory and no timer.
+	AffinityTimeout time.Duration `yaml:"affinityTimeout,omitempty"`
 	// HealthCheck says how this VIP's backends are probed. Unset means the
 	// default: a TCP connect to the backend's service port, exactly as before.
 	HealthCheck ProbeSpec `yaml:"healthCheck,omitempty"`
@@ -927,6 +931,14 @@ func (c Config) Validate() error {
 		}
 		if err := v.SessionAffinity.Validate(); err != nil {
 			return fmt.Errorf("vip %s:%d: %w", v.Address, v.Port, err)
+		}
+		if v.AffinityTimeout != 0 {
+			if v.SessionAffinity.Effective() != AffinityClientIP {
+				return fmt.Errorf("vip %s:%d: affinityTimeout needs sessionAffinity: clientIP", v.Address, v.Port)
+			}
+			if v.AffinityTimeout < time.Second || v.AffinityTimeout > 24*time.Hour || v.AffinityTimeout%time.Second != 0 {
+				return fmt.Errorf("vip %s:%d: affinityTimeout %s must be whole seconds, from 1s to 24h", v.Address, v.Port, v.AffinityTimeout)
+			}
 		}
 		if err := v.HealthCheck.Validate(); err != nil {
 			return fmt.Errorf("vip %s:%d: %w", v.Address, v.Port, err)
