@@ -23,6 +23,22 @@ Notable changes per release. How to move between releases:
   while its backend is still one of the VIP's. So an established connection to a backend *removed* from a VIP
   (not merely draining) is now moved, and reset, even if another VIP still uses that backend. One new pinned
   map, `service_member_map`; no existing map changes shape.
+- Gateway API status: route and listener conditions were never updated after they were first written (a
+  route stayed `ResolvedRefs: False` after it was corrected).
+- A Service without a `ServicePolicy` that shared pods with one that had a `healthCheck` could replace that
+  probe with the default one, depending on which was reconciled last.
+- Full NAT: with two VIPs sharing a backend address and port, a client using the same source port for both
+  broke the first connection. The second now reaches the backend from another source port. New pinned maps
+  `nat_port_map` and `nat_port_map6`; no existing map changes shape. An older `rivorad` does not restore such a
+  port, so translated connections break on a rollback.
+- `rivora-controller` gave a `LoadBalancer` Service one address whatever its IP families: `RequireDualStack`
+  got IPv4 only, and an IPv6 Service on a mixed pool could get IPv4. It now assigns one per family in
+  `spec.ipFamilies`, and replaces an address of a family the Service does not have. A `RequireDualStack`
+  Service stays without a new address until both families are available. A Gateway and a Service with the
+  same namespace and name no longer share an allocation.
+- L2 speaker: a node that lost the speaker Lease (API server unreachable for about 10s) never stood for
+  election again until `rivorad` restarted. Once every node had led, the Lease went stale and no node
+  answered ARP or NDP for the VIPs. It now rejoins.
 - BGP in Kubernetes: `bgp.routerId`, also the IPv4 next hop, is one value for the whole DaemonSet, so every node
   advertised the same next hop. Left empty it is now each node's own address (it was refused before). If you
   set it in a multi-node cluster, remove it.

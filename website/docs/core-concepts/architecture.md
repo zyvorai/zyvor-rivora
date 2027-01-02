@@ -122,6 +122,7 @@ All maps are pinned under `/sys/fs/bpf/rivora-lb` and outlive `rivorad`.
 | `connection_affinity_map`, `..6` | Sticky flow to backend (LRU). |
 | `service_member_map` | Which backends each service has. |
 | `nat_reverse_map`, `..6` | NAT return-path mappings (LRU), shared between the two programs. |
+| `nat_port_map`, `..6` | The client's source port, where the backend is shown another (LRU): two VIPs sharing a backend, used from one client port. |
 | `frag_map`, `frag_rev_map`, `..6` | Fragment tracking for the request and reply directions (LRU). |
 | `stats_map`, `drop_stats_map` | Per-CPU packet, byte and per-reason drop counters. |
 | `rl_config_map`, `rl_buckets_map`, `..6`, `svc_rl_config_map` | Node-wide and per-VIP SYN rate limits and their buckets. |

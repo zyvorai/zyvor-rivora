@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/mdlayher/arp"
@@ -66,6 +67,11 @@ type Speaker struct {
 	logger    *slog.Logger
 
 	announceNow chan struct{}
+
+	// Lease timings; New sets them from the constants above.
+	leaseDuration, renewDeadline, retryPeriod time.Duration
+	// leadFn is s.lead; tests replace it, since lead needs raw sockets.
+	leadFn func(context.Context)
 }
 
 // New dials an ARP client on iface. Requires CAP_NET_RAW (or root) — the
@@ -75,16 +81,21 @@ func New(iface *net.Interface, source vipSource, clientset kubernetes.Interface,
 	if err != nil {
 		return nil, err
 	}
-	return &Speaker{
-		iface:       iface,
-		client:      client,
-		source:      source,
-		clientset:   clientset,
-		namespace:   namespace,
-		identity:    identity,
-		logger:      logger,
-		announceNow: make(chan struct{}, 1),
-	}, nil
+	s := &Speaker{
+		iface:         iface,
+		client:        client,
+		source:        source,
+		clientset:     clientset,
+		namespace:     namespace,
+		identity:      identity,
+		logger:        logger,
+		announceNow:   make(chan struct{}, 1),
+		leaseDuration: leaseDuration,
+		renewDeadline: renewDeadline,
+		retryPeriod:   retryPeriod,
+	}
+	s.leadFn = s.lead
+	return s, nil
 }
 
 func (s *Speaker) Close() error { return s.client.Close() }
@@ -102,6 +113,11 @@ func (s *Speaker) AnnounceNow() {
 
 // Run blocks until ctx is cancelled, participating in the cluster-wide
 // speaker Lease and — only while leading — answering ARP and announcing.
+//
+// Losing the Lease (the API server unreachable for renewDeadline, say) is not
+// the end: a client-go elector runs for one term only, so Run joins the election
+// again with a new one. Without that, a node that had led once never led again,
+// and after every node had, nothing answered for the VIPs.
 func (s *Speaker) Run(ctx context.Context) error {
 	lock := &resourcelock.LeaseLock{
 		LeaseMeta: metav1.ObjectMeta{Name: leaseName, Namespace: s.namespace},
@@ -110,44 +126,73 @@ func (s *Speaker) Run(ctx context.Context) error {
 			Identity: s.identity,
 		},
 	}
-	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
+	// Held while leading, so that the next term cannot start until this one's
+	// ARP and NDP responders have stopped.
+	var term sync.Mutex
+	config := leaderelection.LeaderElectionConfig{
 		Lock:            lock,
 		ReleaseOnCancel: true,
-		LeaseDuration:   leaseDuration,
-		RenewDeadline:   renewDeadline,
-		RetryPeriod:     retryPeriod,
+		LeaseDuration:   s.leaseDuration,
+		RenewDeadline:   s.renewDeadline,
+		RetryPeriod:     s.retryPeriod,
 		Callbacks: leaderelection.LeaderCallbacks{
-			OnStartedLeading: s.lead,
-			OnStoppedLeading: func() {
-				s.logger.Info("lost speaker leadership", "identity", s.identity)
+			OnStartedLeading: func(leaderCtx context.Context) {
+				term.Lock()
+				defer term.Unlock()
+				// The elector starts this in a goroutine: the term may be over already.
+				if leaderCtx.Err() == nil {
+					s.leadFn(leaderCtx)
+				}
 			},
+			// Also called when Run is cancelled without ever having led.
+			OnStoppedLeading: func() {},
 			OnNewLeader: func(newIdentity string) {
 				if newIdentity != s.identity {
 					s.logger.Info("observed new speaker leader", "leader", newIdentity)
 				}
 			},
 		},
-	})
-	if err != nil {
-		return err
 	}
-	elector.Run(ctx)
+	for ctx.Err() == nil {
+		// A new elector each term: one that has led still remembers itself as the holder.
+		elector, err := leaderelection.NewLeaderElector(config)
+		if err != nil {
+			return err
+		}
+		elector.Run(ctx)
+		term.Lock() // wait for the term's goroutines
+		term.Unlock()
+		if ctx.Err() != nil {
+			break
+		}
+		s.logger.Warn("lost speaker leadership; rejoining the election", "identity", s.identity)
+		select {
+		case <-ctx.Done():
+		case <-time.After(s.retryPeriod):
+		}
+	}
 	return nil
 }
 
 func (s *Speaker) lead(ctx context.Context) {
 	s.logger.Info("acquired speaker leadership", "identity", s.identity)
-	go s.respondLoop(ctx)
+	var responders sync.WaitGroup
+	defer responders.Wait()
+	responders.Go(func() { s.respondLoop(ctx) })
 
 	// NDP is best-effort: interfaces without an IPv6 link-local (common on
-	// v4-only lab NICs) skip it and keep answering ARP only.
+	// v4-only lab NICs) skip it and keep answering ARP only. A new connection
+	// each term, so its multicast memberships are joined afresh.
 	var ndpConn *ndp.Conn
 	if conn, err := s.startNDP(); err != nil {
 		s.logger.Info("ndp speaker unavailable; ARP-only", "err", err)
 	} else {
 		ndpConn = conn
-		defer ndpConn.Close()
-		go s.ndpRespondLoop(ctx, ndpConn)
+		defer func() {
+			responders.Wait() // the NDP responder reads from it
+			_ = ndpConn.Close()
+		}()
+		responders.Go(func() { s.ndpRespondLoop(ctx, ndpConn) })
 	}
 
 	s.announceLoop(ctx, ndpConn)

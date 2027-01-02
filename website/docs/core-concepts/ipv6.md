@@ -72,7 +72,10 @@ spec:
 
 ## Kubernetes dual-stack
 
-- A Service or Gateway may carry IPv6 (or both) addresses allocated from IPv6 (or dual) pools.
+- A Service gets one address for each family in `spec.ipFamilies`, from IPv6 (or mixed) pools, published in
+  that order. With `PreferDualStack` the second is added only if a pool has it; a `RequireDualStack` Service
+  waits until both are available.
+- A Gateway gets one address; pin an IPv6 one with `spec.addresses`.
 - EndpointSlice backends are filtered to the VIP's address family: a v6 VIP programs only v6 endpoints.
 - A dual-stack Service yields one programmed VIP per family, each Maglev-partitioned independently.
 
