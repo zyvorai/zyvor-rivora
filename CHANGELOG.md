@@ -5,8 +5,21 @@ Notable changes per release. How to move between releases:
 
 ## Unreleased
 
+### Before you upgrade
+
+- **A UDP VIP without `healthCheck.type` or `healthCheck.port` is now probed over UDP**, not with a TCP
+  connect. The UDP probe fails on an ICMP error; a silent or powered-off host passes. Backends shared with a
+  TCP VIP keep the TCP connect. Set `type: tcp` to keep the old check.
+
+### Fixed
+
+- UDP Services were health-checked with a TCP connect to their UDP port, which marked every backend without a
+  TCP listener there as down.
+
 ### Added
 
+- `healthCheck.type: udp` with optional `send` and `expect`, in a static config and in `ServicePolicy`
+  (apply the CRDs by hand).
 - gRPC health checks over TLS: `healthCheck.type: grpcs`, in a static config and in `ServicePolicy`. The
   certificate is not verified; `host` sets the SNI. Apply the CRDs by hand before using it in Kubernetes.
 

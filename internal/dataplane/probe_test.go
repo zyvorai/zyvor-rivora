@@ -61,6 +61,27 @@ func TestTargetsCarryTheProbe(t *testing.T) {
 	}
 }
 
+func TestTargetsProbeUDPBackendsOverUDP(t *testing.T) {
+	// 1 is UDP only, 2 is shared with a TCP VIP, 3 is UDP only with a configured port.
+	d := &Dataplane{
+		backendStates: map[uint32]*backendState{1: {}, 2: {}, 3: {probe: config.ProbeSpec{Port: 8080}}},
+		services: map[string]*serviceEntry{
+			"u": {vip: config.VIP{Protocol: config.ProtoUDP}, backendIDs: map[string]uint32{"a": 1, "b": 2, "c": 3}},
+			"t": {vip: config.VIP{Protocol: config.ProtoTCP}, backendIDs: map[string]uint32{"b": 2}},
+		},
+	}
+	got := map[uint32]config.ProbeType{}
+	for _, tgt := range d.Targets() {
+		got[tgt.ID] = tgt.Probe.Effective().Type
+	}
+	want := map[uint32]config.ProbeType{1: config.ProbeUDP, 2: config.ProbeTCP, 3: config.ProbeTCP}
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("backend %d is probed with %q, want %q", id, got[id], w)
+		}
+	}
+}
+
 func TestPlanReloadNoticesAProbeChange(t *testing.T) {
 	// Editing only a VIP's healthCheck must count as a change, or a reload would
 	// leave the old probe running while reporting "unchanged".

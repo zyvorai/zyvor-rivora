@@ -2,18 +2,21 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 // Package healthcheck runs active probes against backends (a TCP connect, an
-// HTTP/HTTPS GET whose status is checked, or a gRPC health check, cleartext or over TLS) and reports up/down transitions once
+// HTTP/HTTPS GET whose status is checked, or a gRPC health check, cleartext or over TLS, or a UDP datagram) and reports up/down transitions once
 // consecutive fail/success thresholds are crossed, so a single dropped probe
 // doesn't flap a backend out of rotation.
 package healthcheck
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -231,6 +234,8 @@ func probe(t Target, timeout time.Duration) bool {
 		return grpcProbe(t.Address, port, spec.Service, timeout)
 	case config.ProbeGRPCS:
 		return grpcsProbe(t.Address, port, spec, timeout)
+	case config.ProbeUDP:
+		return udpProbe(t.Address, port, spec.Send, spec.Expect, timeout)
 	default:
 		return tcpProbe(t.Address, port, timeout)
 	}
@@ -337,6 +342,35 @@ func grpcCheck(addr string, port uint16, service string, timeout time.Duration, 
 	defer cancel()
 	resp, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{Service: service})
 	return err == nil && resp.GetStatus() == healthpb.HealthCheckResponse_SERVING
+}
+
+// udpProbe sends one datagram from a connected socket, so that an ICMP error for
+// it (port unreachable: nothing is listening) is reported on the socket. With
+// expect empty, anything but an error passes, silence included; so a host that is
+// off or drops packets passes too. With expect set, a reply containing it must
+// arrive before the timeout.
+func udpProbe(addr string, port uint16, send, expect string, timeout time.Duration) bool {
+	conn, err := net.DialTimeout("udp", net.JoinHostPort(addr, fmt.Sprintf("%d", port)), timeout)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return false
+	}
+	if _, err := conn.Write([]byte(send)); err != nil {
+		return false
+	}
+	buf := make([]byte, 65535)
+	for {
+		n, err := conn.Read(buf)
+		if err != nil {
+			return expect == "" && errors.Is(err, os.ErrDeadlineExceeded)
+		}
+		if expect == "" || bytes.Contains(buf[:n], []byte(expect)) {
+			return true
+		}
+	}
 }
 
 func tcpProbe(addr string, port uint16, timeout time.Duration) bool {

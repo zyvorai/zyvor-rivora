@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zyvorai/rivora/internal/config"
 )
 
 // listenOn returns a live TCP listener and a closer that shuts it down —
@@ -144,5 +146,52 @@ func TestTCPProbeIPv6Literal(t *testing.T) {
 	port := uint16(ln.Addr().(*net.TCPAddr).Port)
 	if !tcpProbe("::1", port, time.Second) {
 		t.Error("tcpProbe should bracket an IPv6 literal address correctly, not treat it as ambiguous with the port")
+	}
+}
+func TestUDPProbe(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, peer, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if string(buf[:n]) == "ping" {
+				_, _ = pc.WriteTo([]byte("a pong reply"), peer)
+			}
+		}
+	}()
+	port := uint16(pc.LocalAddr().(*net.UDPAddr).Port)
+
+	for _, tc := range []struct {
+		send, expect string
+		want         bool
+	}{
+		{"", "", true},          // listening and silent: passes
+		{"ping", "", true},      // answers, nothing expected of it
+		{"ping", "pong", true},  // the reply contains it
+		{"ping", "nope", false}, // wrong reply
+		{"", "pong", false},     // silent, but a reply was required
+	} {
+		spec := config.ProbeSpec{Type: config.ProbeUDP, Send: tc.send, Expect: tc.expect}
+		got := probe(Target{Address: "127.0.0.1", Port: port, Probe: spec}, 300*time.Millisecond)
+		if got != tc.want {
+			t.Errorf("send %q expect %q: probe = %v, want %v", tc.send, tc.expect, got, tc.want)
+		}
+	}
+
+	closed, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cport := uint16(closed.LocalAddr().(*net.UDPAddr).Port)
+	closed.Close()
+	if udpProbe("127.0.0.1", cport, "", "", time.Second) {
+		t.Error("a port nothing listens on must fail (ICMP port unreachable)")
 	}
 }

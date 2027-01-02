@@ -339,6 +339,9 @@ jobs:
       run: |
         go build -o bin/grpchealthsrv ./scripts/grpchealthsrv
         sudo bash scripts/selftest-grpccheck.sh
+    - name: UDP health check selftest (UDP-only backend, ICMP, send/expect)
+      if: ${{ !cancelled() }}
+      run: sudo bash scripts/selftest-udpcheck.sh
     - name: API auth selftest (roles, key rotation, failure metric, cert pinning, bad key config)
       if: ${{ !cancelled() }}
       run: sudo bash scripts/selftest-apiauth.sh

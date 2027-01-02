@@ -1186,15 +1186,43 @@ func (d *Dataplane) Targets() []struct {
 		Port    uint16
 		Probe   config.ProbeSpec
 	}, 0, len(d.backendStates))
+	udpOnly := d.udpOnlyBackendsLocked()
 	for id, st := range d.backendStates {
+		probe := st.probe
+		// With nothing configured, a backend that only UDP VIPs list is probed over
+		// UDP: a TCP connect to a UDP port fails and would mark it down. One that a
+		// TCP VIP lists too (DNS) keeps the TCP connect.
+		if probe.Type == "" && probe.Port == 0 && udpOnly[id] {
+			probe.Type = config.ProbeUDP
+		}
 		out = append(out, struct {
 			ID      uint32
 			Address string
 			Port    uint16
 			Probe   config.ProbeSpec
-		}{ID: id, Address: st.address, Port: st.port, Probe: st.probe})
+		}{ID: id, Address: st.address, Port: st.port, Probe: probe})
 	}
 	return out
+}
+
+// udpOnlyBackendsLocked returns the backends that at least one UDP VIP, and no
+// TCP VIP, lists.
+func (d *Dataplane) udpOnlyBackendsLocked() map[uint32]bool {
+	udp := map[uint32]bool{}
+	tcp := map[uint32]bool{}
+	for _, entry := range d.services {
+		set := tcp
+		if entry.vip.Protocol == config.ProtoUDP {
+			set = udp
+		}
+		for _, id := range entry.backendIDs {
+			set[id] = true
+		}
+	}
+	for id := range tcp {
+		delete(udp, id)
+	}
+	return udp
 }
 
 // Statuses returns one Status per VIP this node owns, sorted by

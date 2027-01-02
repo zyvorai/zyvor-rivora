@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -196,7 +197,15 @@ const (
 	// ProbeGRPCS is ProbeGRPC over TLS. As with https, certificate verification is
 	// skipped, and Host, when set, is used as SNI and as the request's :authority.
 	ProbeGRPCS ProbeType = "grpcs"
+	// ProbeUDP sends a datagram (Send) and fails on an ICMP "port unreachable" or
+	// other error. With Expect set, a reply containing it must also arrive within
+	// the timeout; without it, silence passes, because a UDP server need not answer.
+	// It is the default for a UDP VIP that sets neither type nor port.
+	ProbeUDP ProbeType = "udp"
 )
+
+// MaxUDPProbePayload bounds the udp probe's send and expect strings, in characters.
+const MaxUDPProbePayload = 1024
 
 // MinProbeInterval is the shortest per-VIP probe interval or timeout accepted.
 const MinProbeInterval = 100 * time.Millisecond
@@ -213,7 +222,7 @@ const DefaultExpectStatus = "200-399"
 // a backend must agree on its probe; Config.Validate rejects a conflict rather
 // than letting one silently win.
 type ProbeSpec struct {
-	Type ProbeType `yaml:"type,omitempty"` // tcp (default) | http | https | grpc | grpcs
+	Type ProbeType `yaml:"type,omitempty"` // tcp | http | https | grpc | grpcs | udp; unset: udp for a UDP VIP without port, else tcp
 	// Port probes this port instead of the backend's service port. Health
 	// endpoints are often on their own port, and a UDP service has no TCP port to
 	// connect to at all. 0 means the service port.
@@ -225,6 +234,10 @@ type ProbeSpec struct {
 	// Service is the name asked about in a grpc probe's health request; empty
 	// asks about the server as a whole. Type grpc and grpcs only.
 	Service string `yaml:"service,omitempty"`
+	// Send and Expect apply to type udp only: the datagram's payload, and a string
+	// the reply must contain.
+	Send   string `yaml:"send,omitempty"`
+	Expect string `yaml:"expect,omitempty"`
 	// Interval, Timeout, FailThreshold and SuccessThreshold override the
 	// node-wide healthCheck timing for these backends. 0 inherits it.
 	Interval         time.Duration `yaml:"interval,omitempty"`
@@ -315,7 +328,17 @@ func (p ProbeSpec) Validate() error {
 	if !e.Type.grpcLike() && p.Service != "" {
 		return fmt.Errorf("healthCheck: service only applies to type grpc or grpcs")
 	}
+	if e.Type != ProbeUDP && (p.Send != "" || p.Expect != "") {
+		return fmt.Errorf("healthCheck: send and expect only apply to type udp")
+	}
 	switch e.Type {
+	case ProbeUDP:
+		if p.Path != "" || p.Host != "" || p.ExpectStatus != "" {
+			return fmt.Errorf("healthCheck: path and expectStatus only apply to type http or https, host also to grpcs")
+		}
+		if utf8.RuneCountInString(p.Send) > MaxUDPProbePayload || utf8.RuneCountInString(p.Expect) > MaxUDPProbePayload {
+			return fmt.Errorf("healthCheck: send and expect must be at most %d characters", MaxUDPProbePayload)
+		}
 	case ProbeTCP, ProbeGRPC:
 		if p.Path != "" || p.Host != "" || p.ExpectStatus != "" {
 			return fmt.Errorf("healthCheck: path and expectStatus only apply to type http or https, host also to grpcs")
@@ -341,7 +364,7 @@ func (p ProbeSpec) Validate() error {
 			return fmt.Errorf("healthCheck: %w", err)
 		}
 	default:
-		return fmt.Errorf("healthCheck: type %q must be tcp, http, https, grpc or grpcs", string(p.Type))
+		return fmt.Errorf("healthCheck: type %q must be tcp, http, https, grpc, grpcs or udp", string(p.Type))
 	}
 	return nil
 }

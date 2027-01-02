@@ -65,7 +65,8 @@ type PolicyTargetRef struct {
 
 // HealthCheckPolicy mirrors config.ProbeSpec.
 type HealthCheckPolicy struct {
-	// Type is tcp (default), http, https, grpc or grpcs (gRPC over TLS).
+	// Type is tcp, http, https, grpc, grpcs (gRPC over TLS) or udp. Unset means udp for
+	// a UDP Service port (when Port is unset too) and tcp otherwise.
 	Type string `json:"type,omitempty"`
 	// Port probes this port instead of the endpoint's service port. 0 means the
 	// service port.
@@ -78,6 +79,10 @@ type HealthCheckPolicy struct {
 	// Service is the name asked about by a grpc or grpcs probe; empty asks about the
 	// server as a whole.
 	Service string `json:"service,omitempty"`
+	// Send is the payload of a udp probe's datagram; Expect is a string the reply
+	// must contain. Without Expect only an ICMP error fails the probe.
+	Send   string `json:"send,omitempty"`
+	Expect string `json:"expect,omitempty"`
 	// Interval and Timeout are durations such as "5s" or "500ms". They and the
 	// thresholds override rivorad's -health-* timing for this Service.
 	Interval         string `json:"interval,omitempty"`
