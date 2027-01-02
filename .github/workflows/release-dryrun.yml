@@ -1,0 +1,82 @@
+# Everything release.yml builds, built the same way but never published: both image
+# architectures on their own runners, the chart pushed to a throwaway local registry,
+# and the CLI with its chart stamped. Needs no registry credentials.
+name: Release dry run
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/release-dryrun.yml
+      - 'Dockerfile.*'
+      - Makefile
+      - go.mod
+      - 'bpf/**'
+      - 'deploy/helm/**'
+      - 'scripts/selftest-image.sh'
+      - 'scripts/stamp-chart-version.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  images:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [rivora-rivorad, rivora-controller]
+        arch: [amd64, arm64]
+        include:
+          - image: rivora-rivorad
+            dockerfile: Dockerfile.rivorad
+          - image: rivora-controller
+            dockerfile: Dockerfile.rivora-controller
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v7
+    - uses: docker/setup-buildx-action@v4
+    - uses: docker/build-push-action@v7
+      with:
+        context: .
+        file: ${{ matrix.dockerfile }}
+        platforms: linux/${{ matrix.arch }}
+        push: false
+        load: true
+        tags: ${{ matrix.image }}:dryrun
+        build-args: VERSION=0.0.0-dryrun
+    - name: Smoke test (-version)
+      run: |
+        out=$(docker run --rm "${{ matrix.image }}:dryrun" -version)
+        echo "$out"
+        echo "$out" | grep -q 0.0.0-dryrun
+    - name: Smoke test (the kernel accepts the BPF objects)
+      if: matrix.image == 'rivora-rivorad'
+      run: bash scripts/selftest-image.sh "${{ matrix.image }}:dryrun"
+
+  chart-and-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      registry:
+        image: registry:2
+        ports: ['5000:5000']
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-go@v7
+      with: {go-version: '1.27.5', cache: true}
+    - uses: azure/setup-helm@v5
+    - name: Package, push and pull the chart
+      run: |
+        helm package deploy/helm/rivora --version 0.0.0-dryrun --app-version 0.0.0-dryrun -d dist
+        helm push dist/rivora-0.0.0-dryrun.tgz oci://localhost:5000/charts --plain-http
+        out=$(helm template rivora oci://localhost:5000/charts/rivora --version 0.0.0-dryrun --plain-http --set rivorad.interface=eth0)
+        grep -q 'rivora-rivorad:0.0.0-dryrun' <<<"$out"
+        grep -q 'rivora-controller:0.0.0-dryrun' <<<"$out"
+    - name: The CLI's embedded chart carries the release version
+      run: |
+        make sync-chart
+        bash scripts/stamp-chart-version.sh internal/installer/chartdata/rivora/Chart.yaml 0.0.0-dryrun
+        go test ./internal/installer
