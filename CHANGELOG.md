@@ -17,6 +17,8 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- A Service without a `ServicePolicy` that shared pods with one that had a `healthCheck` could replace that
+  probe with the default one, depending on which was reconciled last.
 - Full NAT: with two VIPs sharing a backend address and port, a client using the same source port for both
   broke the first connection. The second now reaches the backend from another source port. New pinned maps
   `nat_port_map` and `nat_port_map6`; no existing map changes shape. An older `rivorad` does not restore such a

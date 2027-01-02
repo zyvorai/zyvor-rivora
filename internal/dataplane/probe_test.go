@@ -8,66 +8,67 @@ import (
 	"github.com/zyvorai/rivora/internal/config"
 )
 
-func TestApplyProbeReachesEveryBackendOfTheVIPOnly(t *testing.T) {
-	d := &Dataplane{backendStates: map[uint32]*backendState{
-		1: {address: "10.1.0.1", port: 80},
-		2: {address: "10.1.0.2", port: 80},
-		3: {address: "10.1.0.3", port: 80}, // belongs to some other VIP
-	}}
-	entry := &serviceEntry{backendIDs: map[string]uint32{"10.1.0.1:80": 1, "10.1.0.2:80": 2}}
-	want := config.ProbeSpec{Type: config.ProbeHTTP, Path: "/ready", Port: 9000}
-
-	d.applyProbeLocked(entry, want)
-
-	if d.backendStates[1].probe != want || d.backendStates[2].probe != want {
-		t.Errorf("the VIP's backends did not all get the probe: %+v / %+v", d.backendStates[1].probe, d.backendStates[2].probe)
-	}
-	if d.backendStates[3].probe != (config.ProbeSpec{}) {
-		t.Errorf("a backend of another VIP was changed: %+v", d.backendStates[3].probe)
-	}
-}
-
-func TestApplyProbeSkipsAReleasedBackend(t *testing.T) {
-	// An ID in the entry with no backendState (already released) must not panic.
-	d := &Dataplane{backendStates: map[uint32]*backendState{}}
-	d.applyProbeLocked(&serviceEntry{backendIDs: map[string]uint32{"10.1.0.1:80": 7}}, config.ProbeSpec{Type: config.ProbeHTTP})
-}
-
-func TestApplyProbeCanReturnABackendToTCP(t *testing.T) {
-	// Removing healthCheck from a VIP in the config and reloading must revert its
-	// backends to the default probe, not leave the old HTTP one behind.
-	d := &Dataplane{backendStates: map[uint32]*backendState{1: {probe: config.ProbeSpec{Type: config.ProbeHTTP, Path: "/x"}}}}
-	d.applyProbeLocked(&serviceEntry{backendIDs: map[string]uint32{"a:1": 1}}, config.ProbeSpec{})
-	if d.backendStates[1].probe.Effective().Type != config.ProbeTCP {
-		t.Errorf("probe after removing healthCheck = %+v, want tcp", d.backendStates[1].probe.Effective())
-	}
-}
-
-func TestTargetsCarryTheProbe(t *testing.T) {
-	spec := config.ProbeSpec{Type: config.ProbeHTTP, Path: "/ready", ExpectStatus: "200"}
-	d := &Dataplane{backendStates: map[uint32]*backendState{
-		4: {address: "10.1.0.4", port: 8080, probe: spec},
-		5: {address: "10.1.0.5", port: 8080},
-	}}
-	got := map[uint32]config.ProbeSpec{}
+// probeOf returns what Targets() says to probe backend id with.
+func probeOf(d *Dataplane, id uint32) config.ProbeSpec {
 	for _, tgt := range d.Targets() {
-		got[tgt.ID] = tgt.Probe
+		if tgt.ID == id {
+			return tgt.Probe
+		}
 	}
-	if got[4] != spec {
-		t.Errorf("target 4 probe = %+v, want %+v", got[4], spec)
+	return config.ProbeSpec{}
+}
+
+// A VIP with no healthCheck (a Service with no ServicePolicy) must not override the probe of
+// one sharing its backend, whichever was programmed last.
+func TestTargetsPreferAConfiguredProbe(t *testing.T) {
+	spec := config.ProbeSpec{Type: config.ProbeHTTP, Path: "/ready"}
+	for _, keys := range [][2]string{{"a", "b"}, {"b", "a"}} {
+		d := &Dataplane{
+			backendStates: map[uint32]*backendState{1: {}, 2: {}},
+			services: map[string]*serviceEntry{
+				keys[0]: {vip: config.VIP{HealthCheck: spec}, backendIDs: map[string]uint32{"x": 1}},
+				keys[1]: {backendIDs: map[string]uint32{"x": 1, "y": 2}},
+			},
+		}
+		if got := probeOf(d, 1); got != spec {
+			t.Errorf("shared backend, policy on %q: probe = %+v, want %+v", keys[0], got, spec)
+		}
+		if got := probeOf(d, 2); got != (config.ProbeSpec{}) {
+			t.Errorf("unshared backend: probe = %+v, want the default", got)
+		}
+		// With the configured one gone, the default returns.
+		delete(d.services, keys[0])
+		if got := probeOf(d, 1); got != (config.ProbeSpec{}) {
+			t.Errorf("after the VIP with a probe left: %+v", got)
+		}
 	}
-	if got[5] != (config.ProbeSpec{}) {
-		t.Errorf("target 5 probe = %+v, want the zero (tcp) default", got[5])
+}
+
+// Two different probes: the same one wins on every call.
+func TestTargetsResolveConflictingProbesByVIP(t *testing.T) {
+	first := config.ProbeSpec{Type: config.ProbeHTTP, Path: "/a"}
+	d := &Dataplane{
+		backendStates: map[uint32]*backendState{1: {}},
+		services: map[string]*serviceEntry{
+			"b": {vip: config.VIP{HealthCheck: config.ProbeSpec{Type: config.ProbeHTTP, Path: "/b"}}, backendIDs: map[string]uint32{"x": 1}},
+			"a": {vip: config.VIP{HealthCheck: first}, backendIDs: map[string]uint32{"x": 1}},
+		},
+	}
+	for range 50 {
+		if got := probeOf(d, 1); got != first {
+			t.Fatalf("probe = %+v, want %+v", got, first)
+		}
 	}
 }
 
 func TestTargetsProbeUDPBackendsOverUDP(t *testing.T) {
 	// 1 is UDP only, 2 is shared with a TCP VIP, 3 is UDP only with a configured port.
 	d := &Dataplane{
-		backendStates: map[uint32]*backendState{1: {}, 2: {}, 3: {probe: config.ProbeSpec{Port: 8080}}},
+		backendStates: map[uint32]*backendState{1: {}, 2: {}, 3: {}},
 		services: map[string]*serviceEntry{
 			"u": {vip: config.VIP{Protocol: config.ProtoUDP}, backendIDs: map[string]uint32{"a": 1, "b": 2, "c": 3}},
 			"t": {vip: config.VIP{Protocol: config.ProtoTCP}, backendIDs: map[string]uint32{"b": 2}},
+			"p": {vip: config.VIP{Protocol: config.ProtoUDP, HealthCheck: config.ProbeSpec{Port: 8080}}, backendIDs: map[string]uint32{"c": 3}},
 		},
 	}
 	got := map[uint32]config.ProbeType{}

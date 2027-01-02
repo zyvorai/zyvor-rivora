@@ -86,9 +86,10 @@ that only sets `healthCheck` changes only that.
 - **An invalid policy applies nothing.** A typo in one field must not leave the
   others half-applied with the intended safeguard missing, so `rivorad` logs the
   problem (once per edit) and the Service keeps its defaults.
-- **A backend shared by two Services is probed once.** If two Services select the
-  same pods and their policies ask for different probes, the last one applied wins.
-  Give both the same probe, or keep such Services on one policy.
+- **A backend shared by two Services is probed once.** A Service with no `healthCheck`
+  of its own follows the other's. If both set one and they differ, the VIP that sorts
+  first (by address, port and protocol) decides. Give both the same probe, or keep such
+  Services on one policy.
 - Only Services are supported as a target. Gateway API routes are not covered.
 
 ## Enabling it
