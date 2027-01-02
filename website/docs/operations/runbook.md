@@ -366,9 +366,21 @@ vips:
   ```yaml
   healthCheck: {type: grpc, service: shop.Cart, interval: 1s, failThreshold: 3}
   ```
+- **`type: udp`** sends a datagram (`send`, empty by default) and fails on an ICMP error such as "port
+  unreachable", which is what a host gives when nothing listens. With `expect` set, a reply containing it must
+  also arrive within the `timeout`. It is what a UDP VIP gets when `type` and `port` are unset, unless one of
+  its backends is also behind a TCP VIP (DNS on 53, say), which keeps the TCP connect.
+  - **Without `expect`, silence passes.** A host that is off, or a firewall that drops packets, is not
+    detected. Use `send` and `expect` where the protocol allows it, or probe a TCP `port`. In Kubernetes,
+    endpoint readiness still removes unready pods.
+  - Hosts rate-limit ICMP errors (Linux: about one a second per peer after a short burst), so keep the
+    `interval` of a probe without `expect` at 1s or more.
+
+  ```yaml
+  healthCheck: {type: udp, send: "ping", expect: "pong"}
+  ```
 - **`port`** probes another port than the service port. Use it when health is
-  served separately, and for a UDP VIP (there is no TCP port to connect to).
-  It applies to `tcp` probes too.
+  served separately. With `type` unset it is a TCP connect, for a UDP VIP too.
 - **Timing** is node-wide by default (`healthCheck.interval`, `timeout`, `failThreshold`,
   `successThreshold`), and any VIP can override any of the four in its own `healthCheck`, for `tcp`
   probes too. Each backend is probed on its own interval; one that is slow to answer delays no other,
@@ -382,8 +394,8 @@ vips:
   says otherwise. Removing `healthCheck` returns it to a TCP connect.
 - **Kubernetes:** a Service's probe comes from its [`ServicePolicy`](../kubernetes/service-policy.md)
   (`spec.healthCheck`, the same fields as above). A Service without one, and every VIP a Gateway
-  produces, uses the TCP connect.
-- **Not covered yet:** UDP probes and client certificates (mTLS).
+  produces, uses the default (TCP connect, or the UDP probe for a UDP port).
+- **Not covered yet:** client certificates (mTLS).
 
 To see it working, `rivora_backend_healthy` drops to `0` for a backend whose
 health endpoint fails while a plain TCP connect to its service port still

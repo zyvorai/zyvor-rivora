@@ -63,7 +63,7 @@ spec:
 | Field | Meaning |
 | --- | --- |
 | `targetRef.name` | **Required.** The Service, in the policy's namespace. `targetRef.kind` may only be `Service`. |
-| `healthCheck` | `type` (`tcp`, `http`, `https`, `grpc`, `grpcs`), `port`, for `http`/`https` `path`, `host`, `expectStatus`, for `grpc`/`grpcs` `service` (`grpcs` also takes `host`), and the timing overrides `interval`, `timeout`, `failThreshold`, `successThreshold`. Replaces the default TCP connect. HTTPS skips certificate verification; `host` is also TLS SNI. |
+| `healthCheck` | `type` (`tcp`, `http`, `https`, `grpc`, `grpcs`, `udp`), `port`, for `udp` `send` and `expect`, for `http`/`https` `path`, `host`, `expectStatus`, for `grpc`/`grpcs` `service` (`grpcs` also takes `host`), and the timing overrides `interval`, `timeout`, `failThreshold`, `successThreshold`. Replaces the default (TCP connect; UDP probe for a UDP port). HTTPS skips certificate verification; `host` is also TLS SNI. |
 | `rateLimit` | `perSourcePacketsPerSecond` and `burst`, both above 0. Per-source new-connection (SYN) limit that replaces the node-wide limit for this Service's VIPs. |
 | `sourceNAT` | `true` source-NATs the Service's connections to the announcing node's address so endpoints on other nodes reply through it; they no longer see the client. Unset follows `rivorad.sourceNAT`. Ignored with `externalTrafficPolicy: Local`. |
 | `weights` | `default` and `nodes` (node name to weight), 1 to 1000. An endpoint gets its node's weight, else `default`, else 1. |

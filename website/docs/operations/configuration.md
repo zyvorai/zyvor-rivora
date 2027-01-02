@@ -116,12 +116,13 @@ vips:
 
 | Key | Meaning |
 | --- | --- |
-| `type` | `tcp` (default), `http`, `https`, `grpc`, or `grpcs` (gRPC over TLS). |
-| `port` | Probe this port instead of the backend's service port. **Required for a range VIP**; the way to health-check a UDP VIP (which has no TCP port to connect to). |
+| `type` | `tcp`, `http`, `https`, `grpc`, `grpcs` (gRPC over TLS) or `udp`. Unset: `udp` for a UDP VIP that sets no `port` (and shares no backend with a TCP VIP), else `tcp`. |
+| `port` | Probe this port instead of the backend's service port. **Required for a range VIP.** With `type` unset it is probed with a TCP connect. |
 | `path` | HTTP/HTTPS only. Default `/`, must start with `/`. |
 | `host` | `http`, `https` and `grpcs`. The `Host` header (`:authority` for `grpcs`); default is the backend address. For `https` and `grpcs` also used as TLS SNI. |
 | `expectStatus` | HTTP/HTTPS only. `"200"` or a range; default `200-399`. Redirects are not followed. |
 | `service` | `grpc` and `grpcs` only. The service name in the health request; default `""`, the server as a whole. |
+| `send`, `expect` | `udp` only. The datagram's payload, and a string the reply must contain. Without `expect`, only an ICMP error fails the probe. |
 | `interval`, `timeout` | Override the node-wide timing for these backends. Durations such as `5s`, at least `100ms`. |
 | `failThreshold`, `successThreshold` | Override the node-wide thresholds. Unset or `0` inherits. |
 

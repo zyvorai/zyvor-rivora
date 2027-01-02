@@ -52,7 +52,7 @@ spec:
                       description: A Service in this policy's namespace.
                 healthCheck:
                   type: object
-                  description: Replaces the default TCP-connect probe for this Service's endpoints.
+                  description: Replaces the default probe (TCP connect; UDP for a UDP port) for this Service's endpoints.
                   x-kubernetes-validations:
                     - rule: >-
                         (has(self.type) && (self.type == 'http' || self.type == 'https')) ||
@@ -67,11 +67,17 @@ spec:
                         (has(self.type) && (self.type == 'grpc' || self.type == 'grpcs')) ||
                         !has(self.service) || self.service == ''
                       message: service only applies to type grpc or grpcs
+                    - rule: >-
+                        (has(self.type) && self.type == 'udp') ||
+                        ((!has(self.send) || self.send == '') &&
+                        (!has(self.expect) || self.expect == ''))
+                      message: send and expect only apply to type udp
                   properties:
                     type:
                       type: string
-                      enum: [tcp, http, https, grpc, grpcs]
-                      default: tcp
+                      enum: [tcp, http, https, grpc, grpcs, udp]
+                      description: >-
+                        Unset: udp for a UDP Service port when port is unset too, else tcp.
                     port:
                       type: integer
                       minimum: 0
@@ -100,6 +106,16 @@ spec:
                     service:
                       type: string
                       description: grpc and grpcs only. Service name in the health request (default "", the whole server).
+                    send:
+                      type: string
+                      maxLength: 1024
+                      description: UDP only. Payload of the datagram sent (default empty).
+                    expect:
+                      type: string
+                      maxLength: 1024
+                      description: >-
+                        UDP only. A reply containing this must arrive within the timeout.
+                        Unset, only an ICMP error fails the probe; silence passes.
                     interval:
                       type: string
                       pattern: '^(\+?(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?$'
