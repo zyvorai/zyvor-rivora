@@ -17,6 +17,8 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- Gateway API status: route and listener conditions were never updated after they were first written (a
+  route stayed `ResolvedRefs: False` after it was corrected).
 - A Service without a `ServicePolicy` that shared pods with one that had a `healthCheck` could replace that
   probe with the default one, depending on which was reconciled last.
 - Full NAT: with two VIPs sharing a backend address and port, a client using the same source port for both
