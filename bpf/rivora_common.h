@@ -523,7 +523,7 @@ _Static_assert(sizeof(struct tunnel_config) == 20, "tunnel_config ABI");
 /* Session affinity, chosen per service. NONE hashes the whole 5-tuple, so a client's
  * connections spread across backends. CLIENT_IP hashes the source address only, so
  * every connection from one client lands on the same backend for as long as the
- * backend set is unchanged (Maglev moves only a minimal share of clients when it
+ * set of available backends is unchanged (Maglev moves only a minimal share of clients when it
  * does). Mirrors bpfmaps.Affinity* on the Go side. An older pinned service_config
  * has 0 here, which is NONE, so nothing changes on upgrade. */
 #define RIVORA_AFFINITY_NONE 0

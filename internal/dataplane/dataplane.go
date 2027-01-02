@@ -20,10 +20,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -117,6 +120,12 @@ type serviceEntry struct {
 	weightOverrides map[string]uint32 // "addr:port" -> operator-set weight
 	backendIDs      map[string]uint32 // "addr:port" -> backend_id, this VIP's current backend set
 	extent          extent            // this VIP's slice of the shared maglev_table
+
+	// tableMembers names the backends the table in extent was built over, and table holds the
+	// backend IDs written to it. Both are empty when unknown (a new or adopted VIP, or after a
+	// failed write), which forces the next build and makes it write every slot.
+	tableMembers string
+	table        []uint32
 }
 
 // backendState is a node's live state for one backend, shared across every
@@ -166,6 +175,12 @@ type Dataplane struct {
 	// it must not be re-upserted from one (SetBackendWeight skips it).
 	unclaimed map[string]bool
 
+	// orphans are backends found in the pinned backend maps at start-up that no adopted Maglev
+	// table names ("addr:port" -> backend_id): tables hold only the backends that were healthy.
+	// Their IDs stay reserved, so a backend that comes back keeps its ID and with it the
+	// connections pinned to it. releaseOrphansLocked removes those nothing asks for.
+	orphans map[string]uint32
+
 	startup StartupSummary
 }
 
@@ -176,6 +191,7 @@ func New(cfg config.Config, dp *loader.Datapath) *Dataplane {
 		startedAt:     time.Now(),
 		services:      map[string]*serviceEntry{},
 		unclaimed:     map[string]bool{},
+		orphans:       map[string]uint32{},
 		backendStates: map[uint32]*backendState{},
 		serviceAlloc:  newIDAllocator(bpfmaps.MaxVIPs),
 		backendAlloc:  newIDAllocator(bpfmaps.MaxBackends),
@@ -236,6 +252,7 @@ func (d *Dataplane) Apply(iface *net.Interface) error {
 	}
 	res, err := d.ReloadVIPs(d.cfg.VIPs)
 	d.mu.Lock()
+	d.releaseOrphansLocked()
 	d.startup = StartupSummary{AdoptSummary: sum, ReloadResult: res}
 	d.mu.Unlock()
 	return err
@@ -416,7 +433,7 @@ func (d *Dataplane) applyServiceRateLimitLocked(id uint32, rl config.VIPRateLimi
 // UpsertVIP creates or updates one VIP's state: service_config_map,
 // backend_map/backend_health_map for its backends, and its slice of
 // maglev_table. Safe to call repeatedly — only touches the maglev table
-// when the backend *set* actually changed (membership, not just health),
+// when the backend set, a weight, or which backends are healthy changed,
 // and only reallocates its maglev extent when the backend count outgrows
 // its current size class; an in-place rebuild otherwise.
 func (d *Dataplane) UpsertVIP(vip config.VIP) error {
@@ -487,7 +504,7 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 		}
 	}
 
-	if backendSetChanged || weightsChanged || !existed {
+	if backendSetChanged || weightsChanged || !existed || entry.tableMembers != d.tableMembersKeyLocked(entry) {
 		if err := d.rebuildMaglevLocked(entry, desired); err != nil {
 			return fmt.Errorf("vip %s: %w", key, err)
 		}
@@ -545,6 +562,7 @@ func (d *Dataplane) PruneUnclaimed() []string {
 	for _, k := range keys {
 		_ = d.removeVIPLocked(k) // never fails: it deletes best-effort
 	}
+	d.releaseOrphansLocked()
 	return keys
 }
 
@@ -694,8 +712,73 @@ func (d *Dataplane) ReloadVIPs(desired []config.VIP) (ReloadResult, error) {
 	return res, errors.Join(errs...)
 }
 
+// tableMembersLocked returns, sorted, the backends entry's Maglev table is built over: those
+// taking new flows (healthy and not draining). pick_backend() in the datapath only probes a few
+// slots past the hashed one, so a table that still named unavailable backends would drop the flows
+// whose whole probe window fell on them. With none available the table keeps every backend, and
+// the health check in the datapath drops the flows.
+func (d *Dataplane) tableMembersLocked(entry *serviceEntry) []string {
+	all := make([]string, 0, len(entry.backendIDs))
+	var eligible []string
+	for name, id := range entry.backendIDs {
+		all = append(all, name)
+		if st := d.backendStates[id]; st != nil && st.health() == bpfmaps.HealthHealthy {
+			eligible = append(eligible, name)
+		}
+	}
+	if len(eligible) == 0 {
+		eligible = all
+	}
+	sort.Strings(eligible) // deterministic BuildTable input across reconciles
+	return eligible
+}
+
+func (d *Dataplane) tableMembersKeyLocked(entry *serviceEntry) string {
+	return strings.Join(d.tableMembersLocked(entry), ",")
+}
+
+// maglevSizeLocked is the extent size class entry needs. It counts every backend, healthy or not,
+// so a health change never moves a VIP to another extent.
+func maglevSizeLocked(entry *serviceEntry, desired map[string]config.Backend) uint32 {
+	var totalWeight uint64
+	for name := range entry.backendIDs {
+		totalWeight += uint64(maglev.NormalizeWeight(desired[name].Weight))
+	}
+	return maglevClassForWeight(len(entry.backendIDs), totalWeight)
+}
+
+// refreshTablesLocked rebuilds the table of every VIP listing backendID whose set of available
+// backends changed. Rebuilding moves few flows beyond those of the backend that changed (Maglev),
+// and established connections are pinned by the datapath's affinity map regardless.
+func (d *Dataplane) refreshTablesLocked(backendID uint32) error {
+	var errs []error
+	for key, entry := range d.services {
+		// An adopted VIP has no spec (so no weights) until a reconciler claims it; that upsert
+		// rebuilds its table.
+		if d.unclaimed[key] || !slices.Contains(slices.Collect(maps.Values(entry.backendIDs)), backendID) {
+			continue
+		}
+		if entry.tableMembers == d.tableMembersKeyLocked(entry) {
+			continue
+		}
+		desired := make(map[string]config.Backend, len(entry.vip.Backends))
+		for _, b := range entry.vip.Backends {
+			desired[backendName(b)] = b
+		}
+		// A larger extent means an earlier UpsertVIP failed part-way; leave it to the next one,
+		// which also points service_config at the new extent.
+		if maglevSizeLocked(entry, desired) > entry.extent.size {
+			continue
+		}
+		if err := d.rebuildMaglevLocked(entry, desired); err != nil {
+			errs = append(errs, fmt.Errorf("vip %s: %w", key, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // rebuildMaglevLocked rebuilds entry's slice of maglev_table for its
-// current backend set and weights, reusing its existing extent if the
+// available backends and their weights, reusing its existing extent if the
 // backend count still fits that extent's size class, otherwise allocating
 // a new extent, writing the new table into it, and only then (the atomic
 // cutover) and only after that succeeds freeing the old one — so a lookup
@@ -705,22 +788,14 @@ func (d *Dataplane) ReloadVIPs(desired []config.VIP) (ReloadResult, error) {
 // rather than from any shared/global state, since the same backend can
 // carry a different weight in a different VIP's table.
 func (d *Dataplane) rebuildMaglevLocked(entry *serviceEntry, desired map[string]config.Backend) error {
-	names := make([]string, 0, len(entry.backendIDs))
-	for name := range entry.backendIDs {
-		names = append(names, name)
-	}
-	sort.Strings(names) // deterministic BuildTable input across reconciles
+	names := d.tableMembersLocked(entry)
 
 	backends := make([]maglev.Backend, len(names))
 	for i, name := range names {
 		backends[i] = maglev.Backend{Name: name, Weight: desired[name].Weight}
 	}
 
-	var totalWeight uint64
-	for _, b := range backends {
-		totalWeight += uint64(maglev.NormalizeWeight(b.Weight))
-	}
-	size := maglevClassForWeight(len(names), totalWeight)
+	size := maglevSizeLocked(entry, desired)
 	needNewExtent := entry.extent.size == 0 || size > entry.extent.size
 	target := entry.extent
 	if needNewExtent {
@@ -739,20 +814,32 @@ func (d *Dataplane) rebuildMaglevLocked(entry *serviceEntry, desired map[string]
 		return fmt.Errorf("build maglev table: %w", err)
 	}
 
+	// Only the slots that differ from what this VIP last wrote need a syscall.
+	previous := entry.table
+	if needNewExtent || len(previous) != len(table) {
+		previous = nil
+	}
+	written := make([]uint32, len(table))
 	maglevMap := d.dp.Maps[bpfmaps.MapMaglevTable]
 	for slot, nameIdx := range table {
 		globalSlot := target.offset + uint32(slot)
 		bid := entry.backendIDs[names[nameIdx]]
+		written[slot] = bid
+		if previous != nil && previous[slot] == bid {
+			continue
+		}
 		if err := maglevMap.Update(&globalSlot, &bid, ebpf.UpdateAny); err != nil {
 			if needNewExtent {
 				d.maglevAlloc.Free(target)
 			}
+			entry.table, entry.tableMembers = nil, ""
 			return fmt.Errorf("update maglev_table[%d]: %w", globalSlot, err)
 		}
 	}
 
 	old := entry.extent
 	entry.extent = target
+	entry.table, entry.tableMembers = written, strings.Join(names, ",")
 	if needNewExtent && old.size > 0 {
 		d.maglevAlloc.Free(old)
 	}
@@ -767,6 +854,7 @@ func (d *Dataplane) acquireBackendLocked(name string, b config.Backend) (uint32,
 	if err != nil {
 		return 0, err
 	}
+	delete(d.orphans, name)
 	st, exists := d.backendStates[id]
 	if !exists {
 		ip := net.ParseIP(b.Address)
@@ -852,14 +940,28 @@ func (d *Dataplane) writeHealthLocked(id uint32) error {
 	if st == nil {
 		return nil
 	}
-	v := uint8(bpfmaps.HealthHealthy)
+	v := st.health()
+	return d.dp.Maps[bpfmaps.MapBackendHealth].Update(&id, &v, ebpf.UpdateAny)
+}
+
+// health is the backend_health_map value for st. A failed probe wins over draining.
+func (st *backendState) health() uint8 {
 	switch {
 	case !st.probeHealthy:
-		v = bpfmaps.HealthDown
+		return bpfmaps.HealthDown
 	case st.draining || st.adminDraining:
-		v = bpfmaps.HealthDraining
+		return bpfmaps.HealthDraining
 	}
-	return d.dp.Maps[bpfmaps.MapBackendHealth].Update(&id, &v, ebpf.UpdateAny)
+	return bpfmaps.HealthHealthy
+}
+
+// applyHealthLocked publishes a health or drain change: first the health map, which takes effect
+// at once, then the tables of the VIPs that list the backend.
+func (d *Dataplane) applyHealthLocked(id uint32) error {
+	if err := d.writeHealthLocked(id); err != nil {
+		return err
+	}
+	return d.refreshTablesLocked(id)
 }
 
 // RemoveVIP tears down a VIP entirely: vip_map entry, service_config_map
@@ -911,7 +1013,7 @@ func (d *Dataplane) SetBackendHealth(backendID uint32, healthy bool) error {
 		return nil // stale callback for an already-removed backend
 	}
 	st.probeHealthy = healthy
-	return d.writeHealthLocked(backendID)
+	return d.applyHealthLocked(backendID)
 }
 
 // SetBackendDraining is a Kubernetes reconciler's hook (v0.2+) for
@@ -925,7 +1027,7 @@ func (d *Dataplane) SetBackendDraining(backendID uint32, draining bool) error {
 		return nil
 	}
 	st.draining = draining
-	return d.writeHealthLocked(backendID)
+	return d.applyHealthLocked(backendID)
 }
 
 // SetBackendDrainingByKey is internal/controller's EndpointSlice-driven
@@ -951,7 +1053,7 @@ func (d *Dataplane) SetBackendDrainingByKey(vipKey, backendKey string, draining 
 		return nil
 	}
 	st.draining = draining
-	return d.writeHealthLocked(id)
+	return d.applyHealthLocked(id)
 }
 
 // SetBackendAdminDraining is the operator's drain (rivoractl drain/undrain):
@@ -967,7 +1069,7 @@ func (d *Dataplane) SetBackendAdminDraining(backendID uint32, draining bool) err
 		return fmt.Errorf("backend %d: %w", backendID, ErrBackendNotFound)
 	}
 	st.adminDraining = draining
-	return d.writeHealthLocked(backendID)
+	return d.applyHealthLocked(backendID)
 }
 
 // SetBackendWeight overrides backendID's Maglev weight and rebuilds the

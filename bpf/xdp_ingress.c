@@ -305,10 +305,10 @@ static __always_inline int rate_limit_exceeded_v6(__u32 sid, const __u8 saddr[16
 }
 
 /* Bounded probe for a healthy backend starting at the Maglev-selected slot.
- * Approximates Maglev's degraded lookup (which recomputes the whole
- * permutation on membership change) by walking forward a few slots — good
- * enough to route around a handful of simultaneously-down backends without
- * an unbounded loop in the verifier.
+ * rivorad rebuilds the table over the available backends when health or
+ * draining changes, so this walk only covers the moment between the health
+ * map changing and the new table being written. It is not enough on its own:
+ * Maglev can give one backend long runs of neighbouring slots.
  *
  * local_slot/offset/size confine every probed slot to *this VIP's own*
  * extent of the shared maglev_table (wrapping within it, not past it) —
