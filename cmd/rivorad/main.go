@@ -298,6 +298,9 @@ func main() {
 		os.Exit(1)
 	}
 	logStartup(logger, plane.Startup())
+	if !*kubeMode {
+		plane.ForgetUnclaimedAdminState() // the VIPs of the config are all programmed now
+	}
 	if config.HasTunnelVIP(cfg.VIPs) {
 		v4, v6 := plane.TunnelSources()
 		logger.Info("L3 DSR tunnel sources (outer header source addresses)", "ipv4", ipString(v4), "ipv6", ipString(v6))
