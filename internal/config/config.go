@@ -193,6 +193,9 @@ const (
 	// (grpc.health.v1.Health/Check) over cleartext HTTP/2 and passes only on
 	// SERVING.
 	ProbeGRPC ProbeType = "grpc"
+	// ProbeGRPCS is ProbeGRPC over TLS. As with https, certificate verification is
+	// skipped, and Host, when set, is used as SNI and as the request's :authority.
+	ProbeGRPCS ProbeType = "grpcs"
 )
 
 // MinProbeInterval is the shortest per-VIP probe interval or timeout accepted.
@@ -210,17 +213,17 @@ const DefaultExpectStatus = "200-399"
 // a backend must agree on its probe; Config.Validate rejects a conflict rather
 // than letting one silently win.
 type ProbeSpec struct {
-	Type ProbeType `yaml:"type,omitempty"` // tcp (default) | http | https | grpc
+	Type ProbeType `yaml:"type,omitempty"` // tcp (default) | http | https | grpc | grpcs
 	// Port probes this port instead of the backend's service port. Health
 	// endpoints are often on their own port, and a UDP service has no TCP port to
 	// connect to at all. 0 means the service port.
 	Port uint16 `yaml:"port,omitempty"`
-	// The remaining fields apply to type http and https only.
+	// Path and ExpectStatus apply to type http and https only; Host also to grpcs.
 	Path         string `yaml:"path,omitempty"`         // default "/"; must start with "/"
-	Host         string `yaml:"host,omitempty"`         // Host header (and SNI for https); default is the backend address
+	Host         string `yaml:"host,omitempty"`         // Host header (and SNI for https, grpcs); default is the backend address
 	ExpectStatus string `yaml:"expectStatus,omitempty"` // "200" or "200-299"; default 200-399
 	// Service is the name asked about in a grpc probe's health request; empty
-	// asks about the server as a whole. Type grpc only.
+	// asks about the server as a whole. Type grpc and grpcs only.
 	Service string `yaml:"service,omitempty"`
 	// Interval, Timeout, FailThreshold and SuccessThreshold override the
 	// node-wide healthCheck timing for these backends. 0 inherits it.
@@ -246,6 +249,8 @@ func (p ProbeSpec) WithTiming(global HealthCheck) ProbeSpec {
 	}
 	return p
 }
+
+func (t ProbeType) grpcLike() bool { return t == ProbeGRPC || t == ProbeGRPCS }
 
 // httpLike reports whether t uses path/host/expectStatus (plain or TLS).
 func (t ProbeType) httpLike() bool { return t == ProbeHTTP || t == ProbeHTTPS }
@@ -307,17 +312,20 @@ func (p ProbeSpec) Validate() error {
 		return fmt.Errorf("healthCheck: failThreshold and successThreshold must not be negative")
 	}
 	e := p.Effective()
-	if e.Type != ProbeGRPC && p.Service != "" {
-		return fmt.Errorf("healthCheck: service only applies to type grpc")
+	if !e.Type.grpcLike() && p.Service != "" {
+		return fmt.Errorf("healthCheck: service only applies to type grpc or grpcs")
 	}
 	switch e.Type {
-	case ProbeGRPC:
+	case ProbeTCP, ProbeGRPC:
 		if p.Path != "" || p.Host != "" || p.ExpectStatus != "" {
-			return fmt.Errorf("healthCheck: path, host and expectStatus only apply to type http or https")
+			return fmt.Errorf("healthCheck: path and expectStatus only apply to type http or https, host also to grpcs")
 		}
-	case ProbeTCP:
-		if p.Path != "" || p.Host != "" || p.ExpectStatus != "" {
-			return fmt.Errorf("healthCheck: path, host and expectStatus only apply to type http or https")
+	case ProbeGRPCS:
+		if p.Path != "" || p.ExpectStatus != "" {
+			return fmt.Errorf("healthCheck: path and expectStatus only apply to type http or https")
+		}
+		if strings.ContainsAny(e.Host, " /\t\r\n") {
+			return fmt.Errorf("healthCheck: host %q is not a valid server name", p.Host)
 		}
 	case ProbeHTTP, ProbeHTTPS:
 		if !strings.HasPrefix(e.Path, "/") {
@@ -333,7 +341,7 @@ func (p ProbeSpec) Validate() error {
 			return fmt.Errorf("healthCheck: %w", err)
 		}
 	default:
-		return fmt.Errorf("healthCheck: type %q must be tcp, http, https or grpc", string(p.Type))
+		return fmt.Errorf("healthCheck: type %q must be tcp, http, https, grpc or grpcs", string(p.Type))
 	}
 	return nil
 }

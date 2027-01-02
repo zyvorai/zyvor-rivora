@@ -3,6 +3,13 @@
 Notable changes per release. How to move between releases:
 [upgrade guide](website/docs/operations/upgrading.md).
 
+## Unreleased
+
+### Added
+
+- gRPC health checks over TLS: `healthCheck.type: grpcs`, in a static config and in `ServicePolicy`. The
+  certificate is not verified; `host` sets the SNI. Apply the CRDs by hand before using it in Kubernetes.
+
 ## 0.2.0 - 2027-01-02
 
 ### Before you upgrade

@@ -65,17 +65,17 @@ type PolicyTargetRef struct {
 
 // HealthCheckPolicy mirrors config.ProbeSpec.
 type HealthCheckPolicy struct {
-	// Type is tcp (default), http, https or grpc.
+	// Type is tcp (default), http, https, grpc or grpcs (gRPC over TLS).
 	Type string `json:"type,omitempty"`
 	// Port probes this port instead of the endpoint's service port. 0 means the
 	// service port.
 	Port uint16 `json:"port,omitempty"`
-	// Path, Host and ExpectStatus apply to type http and https only. For https,
-	// Host is also used as TLS SNI; certificate verification is skipped.
+	// Path and ExpectStatus apply to type http and https only; Host also to grpcs.
+	// For https and grpcs, Host is also the TLS SNI; certificate verification is skipped.
 	Path         string `json:"path,omitempty"`
 	Host         string `json:"host,omitempty"`
 	ExpectStatus string `json:"expectStatus,omitempty"`
-	// Service is the name asked about by a grpc probe; empty asks about the
+	// Service is the name asked about by a grpc or grpcs probe; empty asks about the
 	// server as a whole.
 	Service string `json:"service,omitempty"`
 	// Interval and Timeout are durations such as "5s" or "500ms". They and the

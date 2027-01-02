@@ -41,9 +41,9 @@ that only sets `healthCheck` changes only that.
 ## What each setting does
 
 - **`healthCheck`** is the same probe a static config's `healthCheck` takes (see
-  [the runbook](../operations/runbook.md)): `tcp` (default), `http`, `https` or `grpc`, an optional
-  probe `port`, for `http`/`https` a `path`, `host` and `expectStatus`, and for `grpc` a `service`. HTTPS
-  skips certificate verification; `host` is also TLS SNI. `interval`, `timeout`, `failThreshold` and
+  [the runbook](../operations/runbook.md)): `tcp` (default), `http`, `https`, `grpc` or `grpcs` (gRPC over TLS),
+  an optional probe `port`, for `http`/`https` a `path`, `host` and `expectStatus`, and for `grpc`/`grpcs` a
+  `service` (`grpcs` also takes `host`). `https` and `grpcs` skip certificate verification; `host` is also TLS SNI. `interval`, `timeout`, `failThreshold` and
   `successThreshold` override `rivorad`'s `-health-*` flags for this Service:
 
   ```yaml
