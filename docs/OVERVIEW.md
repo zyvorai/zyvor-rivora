@@ -23,7 +23,7 @@ How the dataplane works, Kubernetes, BGP, IPv6, operating, securing and building
   errors steered to the right backend, sparse `/64` IPAM, dual-stack Services.
 - **Weighted Maglev** consistent hashing with graceful draining, per-flow stickiness, `sessionAffinity:
   clientIP`, and per-VIP or node-wide per-source SYN rate limiting.
-- **Health checking**: active TCP, HTTP and HTTPS probes, live `drain` and `weight` from the CLI or API.
+- **Health checking**: active TCP, HTTP, HTTPS and gRPC probes with per-VIP timing, live `drain` and `weight` from the CLI or API.
 - **Port ranges and multi-port VIPs** (passive FTP, RTP, game servers).
 - **Kubernetes**: Service/EndpointSlice reconciler, `AddressPool` IPAM, the L2 ARP+NDP speaker,
   `externalTrafficPolicy: Local` (with BGP), Gateway API `TCPRoute`/`UDPRoute` with `allowedRoutes` and
@@ -146,6 +146,7 @@ Examples in [`config/examples/`](../config/examples), all validated by CI:
 | `weighted-backends.yaml` | Unequal traffic shares |
 | `session-affinity.yaml` | `sessionAffinity: clientIP` |
 | `http-healthcheck.yaml` | HTTP probes |
+| `grpc-healthcheck.yaml` | gRPC probes and per-VIP timing |
 | `rate-limited.yaml`, `vip-rate-limit.yaml` | Node-wide and per-VIP SYN limits |
 | `port-ranges.yaml` | Port ranges and multiple ports |
 | `l3-dsr.yaml` | IP-in-IP and GRE direct return |
@@ -298,7 +299,7 @@ The limits are spelled out in the [runbook](../website/docs/operations/runbook.m
   restart. `rivoractl validate FILE` then `systemctl reload rivorad` (SIGHUP) applies an edited config's VIPs
   without touching unchanged ones.
 - **Health checks**: a TCP connect by default; per VIP, `healthCheck: {type: http|https, path: ..., expectStatus: ...}`
-  judges the application, or `port:` probes a separate port (required for UDP and port-range VIPs).
+  or `{type: grpc, service: ...}` judges the application, `interval`, `timeout` and the thresholds can be set per VIP, or `port:` probes a separate port (required for UDP and port-range VIPs).
 - **Restarts**: `-persist-datapath` pins the XDP/TCX links so the datapath keeps forwarding while `rivorad` is
   down and the next start hot-swaps the program (`rivorad -detach` removes it).
 - **XDP mode**: `xdpMode: generic` (default, works anywhere), `native` (in the NIC driver; refuses to start if
@@ -371,7 +372,7 @@ Read [Limitations](../website/docs/core-concepts/limitations.md) before producti
 - **By design**: no L7 (HTTP/gRPC/SNI) routing; TCP and UDP only; one interface per node; full-NAT flow state is
   not shared between nodes; Kubernetes VIPs are full-NAT only.
 - **Behaviours**: out-of-order fragments are lost; IPv6 Routing/AH/ESP headers are not balanced; L3 DSR needs
-  path MTU headroom; health checks are TCP/HTTP/HTTPS (no gRPC or UDP probes yet); drains and weight overrides are not persisted; flow
+  path MTU headroom; health checks are TCP/HTTP/HTTPS/gRPC (no UDP probes yet); drains and weight overrides are not persisted; flow
   tables are fixed-size LRUs.
 - **Unverified**: real-cluster Gateway API traffic, `ServicePolicy`, `BGPPeer` and Kubernetes restart adoption;
   BGP against FRR/BIRD; performance; kernels other than 6.8.

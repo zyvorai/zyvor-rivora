@@ -313,7 +313,7 @@ func TestProbeSpecValidate(t *testing.T) {
 		}
 	}
 	bad := map[string]ProbeSpec{
-		"unknown type":             {Type: "grpc"},
+		"unknown type":             {Type: "icmp"},
 		"http path without slash":  {Type: ProbeHTTP, Path: "healthz"},
 		"https path without slash": {Type: ProbeHTTPS, Path: "ready"},
 		"path with a space":        {Type: ProbeHTTP, Path: "/a b"},

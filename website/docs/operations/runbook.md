@@ -321,12 +321,12 @@ Not implemented: topology-aware routing (`trafficDistribution`), `internalTraffi
 (that exists for external load balancers to probe a node; here `rivorad` is the load
 balancer).
 
-## Health checks: TCP, HTTP and HTTPS
+## Health checks: TCP, HTTP, HTTPS and gRPC
 
 By default each backend is probed with a TCP connect to its service port. That
 proves the port accepts connections and nothing more: a backend whose app is
 wedged, returning 500s or still warming up stays "healthy" and keeps receiving
-traffic. Give a VIP an HTTP or HTTPS probe to judge the app itself:
+traffic. Give a VIP an HTTP, HTTPS or gRPC probe to judge the app itself:
 
 ```yaml
 vips:
@@ -355,11 +355,21 @@ vips:
 - **Every probe is a fresh connection**, so a backend that has stopped accepting
   new connections is noticed rather than masked by a kept-alive one. Proxy
   environment variables are ignored: the probe reaches the backend itself.
+- **`type: grpc`** calls the standard gRPC health checking protocol
+  (`grpc.health.v1.Health/Check`) and passes only on `SERVING`. Set `service` to ask about one service; the
+  default asks about the server. An unknown service, a server without the health service and a timeout all
+  fail. It speaks cleartext HTTP/2 only: a server that requires TLS fails the probe.
+
+  ```yaml
+  healthCheck: {type: grpc, service: shop.Cart, interval: 1s, failThreshold: 3}
+  ```
 - **`port`** probes another port than the service port. Use it when health is
   served separately, and for a UDP VIP (there is no TCP port to connect to).
   It applies to `tcp` probes too.
-- **Timing is still global** (`healthCheck.interval`, `timeout`, `failThreshold`,
-  `successThreshold`), so one failed probe doesn't flap a backend out.
+- **Timing** is node-wide by default (`healthCheck.interval`, `timeout`, `failThreshold`,
+  `successThreshold`), and any VIP can override any of the four in its own `healthCheck`, for `tcp`
+  probes too. Each backend is probed on its own interval; one that is slow to answer delays no other,
+  and is not probed again while a probe is still in flight. A shorter interval from a reload applies at once.
 - **A backend is probed once, however many VIPs list it**, so VIPs that share a
   backend address and port must agree on its probe. `rivorad` and
   `rivoractl validate` refuse a config where they don't, naming the backend,

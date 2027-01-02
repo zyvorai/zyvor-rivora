@@ -1,7 +1,7 @@
 # Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 # SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-.PHONY: build bpf test fmt vet selftest selftest-multivip selftest-weighted selftest-ratelimit selftest-ipv6 selftest-ndp selftest-restart selftest-adopt selftest-drops selftest-xdpmode selftest-httpcheck selftest-apiauth selftest-affinity selftest-vipratelimit selftest-portrange selftest-edgecases selftest-l3dsr selftest-ipv6-policy selftest-ipv6-ext selftest-bgp selftest-checksum selftest-all \
+.PHONY: build bpf test fmt vet selftest selftest-multivip selftest-weighted selftest-ratelimit selftest-ipv6 selftest-ndp selftest-restart selftest-adopt selftest-drops selftest-xdpmode selftest-httpcheck selftest-grpccheck selftest-apiauth selftest-affinity selftest-vipratelimit selftest-portrange selftest-edgecases selftest-l3dsr selftest-ipv6-policy selftest-ipv6-ext selftest-bgp selftest-checksum selftest-all \
 	web web-install docs-serve docs-build \
 	deploy deploy-remote deploy-remote-quick deploy-remote-preflight deploy-remote-verify deploy-remote-uninstall deploy-remote-fleet \
 	sync-chart check-chart-sync build-cli release-cli install
@@ -151,10 +151,13 @@ selftest-xdpmode:
 selftest-httpcheck:
 	bash scripts/selftest-httpcheck.sh
 
+selftest-grpccheck:
+	bash scripts/selftest-grpccheck.sh
+
 selftest-apiauth:
 	bash scripts/selftest-apiauth.sh
 
-selftest-all: selftest selftest-multivip selftest-weighted selftest-ratelimit selftest-ipv6 selftest-ndp selftest-restart selftest-adopt selftest-drops selftest-xdpmode selftest-httpcheck selftest-apiauth selftest-affinity selftest-vipratelimit selftest-portrange selftest-edgecases selftest-l3dsr selftest-ipv6-policy selftest-ipv6-ext selftest-bgp selftest-checksum
+selftest-all: selftest selftest-multivip selftest-weighted selftest-ratelimit selftest-ipv6 selftest-ndp selftest-restart selftest-adopt selftest-drops selftest-xdpmode selftest-httpcheck selftest-grpccheck selftest-apiauth selftest-affinity selftest-vipratelimit selftest-portrange selftest-edgecases selftest-l3dsr selftest-ipv6-policy selftest-ipv6-ext selftest-bgp selftest-checksum
 selftest-checksum:
 	bash scripts/selftest-checksum.sh
 

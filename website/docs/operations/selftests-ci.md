@@ -25,6 +25,7 @@ or `tcpdump`. Run one with `sudo ./scripts/selftest-X.sh`, or `make selftest-X`.
 | `make selftest-vipratelimit` | Per-VIP limits: own limit, isolation between VIPs, override of the node-wide limit, reload lifts it; IPv4 and IPv6 |
 | `make selftest-drops` | Per-reason drop counters: `rate_limited`, `no_healthy_backend`, `unserved` |
 | `make selftest-httpcheck` | HTTP probes: an open port with a failing app is marked down; reload; a bad config is rejected |
+| `make selftest-grpccheck` | gRPC probes and per-VIP timing: `NOT_SERVING` with an open port is marked down on the VIP's own interval; reloads of the service name and interval; bad config (needs Go) |
 | `make selftest-portrange` | Port-range VIPs: TCP and UDP, NAT and DSR, IPv4 and IPv6, exact-port precedence, reload, adoption after restart |
 | `make selftest-checksum` | Full-NAT leaves TCP and UDP checksums valid (IPv4 and IPv6), with checksum offload off so every packet is really verified |
 | `make selftest-edgecases` | VLAN and QinQ, IP options, IPv4 fragments (NAT and DSR), ICMP path-MTU steering (IPv4 and IPv6) |
