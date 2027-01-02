@@ -59,6 +59,9 @@ spec:
             - -outlier-max-ejected-percent={{ .maxEjectedPercent }}
             {{- end }}
             {{- end }}
+            {{- if .Values.rivorad.flowTableSize }}
+            - -flow-table-size={{ int .Values.rivorad.flowTableSize }}
+            {{- end }}
             {{- if and .Values.bgp.enabled .Values.bgp.configSecret }}
             - -bgp-config=/etc/rivora/bgp/bgp.yaml
             {{- else }}

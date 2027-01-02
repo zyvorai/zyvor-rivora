@@ -44,6 +44,9 @@ type Datapath struct {
 	// keeps forwarding after rivorad exits until DetachPersisted is called.
 	Persist bool
 
+	// Resized names the flow tables this start rebuilt at another size.
+	Resized []string
+
 	// XDPMode is the attach mode to request (set before AttachXDP; empty means
 	// generic). XDPActive is the mode actually in use afterwards, which differs
 	// from the request only for auto, when native wasn't available: then
@@ -67,21 +70,25 @@ type Datapath struct {
 
 // Load compiles-in objects from ingressObj (xdp_ingress.o) and, if natObj is
 // non-empty, tc_nat.o, reusing any maps already pinned under PinDir.
-func Load(ingressObj, natObj string) (*Datapath, error) {
+// flowEntries sizes the flow tables; 0 means DefaultFlowTableSize.
+func Load(ingressObj, natObj string, flowEntries uint32) (*Datapath, error) {
+	if flowEntries == 0 {
+		flowEntries = DefaultFlowTableSize
+	}
 	if err := os.MkdirAll(PinDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir pin dir: %w", err)
 	}
 
 	dp := &Datapath{Maps: map[string]*ebpf.Map{}}
 
-	ingressColl, err := loadPinned(ingressObj, dp.Maps)
+	ingressColl, err := loadPinned(ingressObj, dp, flowEntries)
 	if err != nil {
 		return nil, fmt.Errorf("load %s: %w", ingressObj, err)
 	}
 	dp.ingressColl = ingressColl
 
 	if natObj != "" {
-		natColl, err := loadPinned(natObj, dp.Maps)
+		natColl, err := loadPinned(natObj, dp, flowEntries)
 		if err != nil {
 			ingressColl.Close()
 			return nil, fmt.Errorf("load %s: %w", natObj, err)
@@ -120,7 +127,8 @@ func LoadMapsOnly(objs ...string) (*Datapath, error) {
 	return dp, nil
 }
 
-func loadPinned(objPath string, sharedMaps map[string]*ebpf.Map) (*ebpf.Collection, error) {
+func loadPinned(objPath string, dp *Datapath, flowEntries uint32) (*ebpf.Collection, error) {
+	sharedMaps := dp.Maps
 	spec, err := ebpf.LoadCollectionSpec(objPath)
 	if err != nil {
 		return nil, err
@@ -132,9 +140,25 @@ func loadPinned(objPath string, sharedMaps map[string]*ebpf.Map) (*ebpf.Collecti
 	// xdp_ingress.o and tc_nat.o mostly don't share (only nat_reverse_map is
 	// common between them).
 	repl := map[string]*ebpf.Map{}
-	for name := range spec.Maps {
+	for name, ms := range spec.Maps {
+		if flowTables[name] {
+			ms.MaxEntries = flowEntries // also where shared: a replacement must match its spec
+		}
 		if m, ok := sharedMaps[name]; ok {
 			repl[name] = m
+			continue
+		}
+		if flowTables[name] {
+			m, resized, err := resizePinned(PinDir, name, ms)
+			if err != nil {
+				return nil, err
+			}
+			if resized {
+				dp.Resized = append(dp.Resized, name)
+			}
+			if m != nil {
+				repl[name] = m
+			}
 			continue
 		}
 		if m, err := ebpf.LoadPinnedMap(filepath.Join(PinDir, name), nil); err == nil {
