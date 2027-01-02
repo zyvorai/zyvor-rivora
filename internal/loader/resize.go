@@ -23,6 +23,13 @@ var flowTables = map[string]bool{
 	"nat_reverse_map6":         true,
 }
 
+// grownTables are arrays that a newer build declares larger than a pinned one from an older
+// build; their entries keep their indexes in the new map.
+var grownTables = map[string]bool{
+	"maglev_table":         true,
+	"affinity_timeout_map": true,
+}
+
 // resizePinned returns the map pinned at dir/name with spec's size, replacing
 // one of another size and carrying its entries over (as many as fit). The pin is
 // only replaced once the new map is filled. resized is false when the size

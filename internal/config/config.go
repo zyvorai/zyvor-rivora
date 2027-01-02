@@ -1056,6 +1056,9 @@ func (c Config) Validate() error {
 			}
 		}
 	}
+	if err := c.checkCapacity(); err != nil {
+		return err
+	}
 	if err := c.checkSharedBackendMACs(); err != nil {
 		return err
 	}

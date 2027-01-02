@@ -44,7 +44,7 @@ type Datapath struct {
 	// keeps forwarding after rivorad exits until DetachPersisted is called.
 	Persist bool
 
-	// Resized names the flow tables this start rebuilt at another size.
+	// Resized names the pinned tables this start rebuilt at another size.
 	Resized []string
 
 	// XDPMode is the attach mode to request (set before AttachXDP; empty means
@@ -148,7 +148,7 @@ func loadPinned(objPath string, dp *Datapath, flowEntries uint32) (*ebpf.Collect
 			repl[name] = m
 			continue
 		}
-		if flowTables[name] {
+		if flowTables[name] || grownTables[name] {
 			m, resized, err := resizePinned(PinDir, name, ms)
 			if err != nil {
 				return nil, err

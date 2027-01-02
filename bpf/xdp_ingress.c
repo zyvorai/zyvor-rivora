@@ -389,7 +389,7 @@ static __always_inline int pick_backend(__u32 offset, __u32 size, __u32 local_sl
  * service_config_map so that map's layout does not change. */
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
-    __uint(max_entries, 1024); /* bpfmaps.MaxVIPs */
+    __uint(max_entries, 4096); /* bpfmaps.MaxVIPs */
     __type(key, __u32);   /* service_id */
     __type(value, __u32); /* seconds; 0 = no timer */
 } affinity_timeout_map SEC(".maps");

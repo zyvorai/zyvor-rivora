@@ -115,8 +115,8 @@ rivorad:
 
   # Defaults sized for a modest VIP count; a node forwarding heavy traffic
   # or running many VIPs (each gets its own health-check goroutines) should
-  # raise these. The dataplane itself is BPF/kernel-side work that doesn't
-  # count against the rivorad process's own cgroup.
+  # raise these. On kernel 5.11 and later the BPF maps count against this
+  # limit: the shared Maglev table alone is about 32 MiB.
   resources:
     requests:
       cpu: 100m

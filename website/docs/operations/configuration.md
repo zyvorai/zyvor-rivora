@@ -171,7 +171,27 @@ exists at start-up.
 
 ## Capacity
 
-Fixed at build time: 4096 VIPs, 8192 backends, a shared 65,537-slot Maglev table (each VIP takes a slice
-sized for its backend count), and 16,384 entries in each fragment-tracking table. The affinity and NAT
-flow tables are LRU maps; watch their occupancy with
-[`rivora_conntrack_*`](metrics.md#flow-tables).
+Fixed at build time: 4096 VIPs, 8192 different backends, and 16,384 entries in each fragment-tracking table.
+A `ports` list is one VIP a port.
+
+VIPs also share one Maglev table of 4,222,976 slots. Each takes a slice by its number of backends, or twice
+the sum of their weights if that is more:
+
+| Backends (or total weight) | Slots | VIPs of this size that fit |
+| --- | --- | --- |
+| up to 10 (weight up to 515) | 1,031 | 4096 |
+| up to 40 (weight up to 2,049) | 4,099 | 1030 |
+| up to 164 (weight up to 8,205) | 16,411 | 257 |
+| more | 65,537 | 64 |
+
+So all 4096 VIPs fit only if each has at most 10 backends; mixed sizes add up. One VIP's weights can total at
+most 65,536. VIPs with `affinityTimeout` can list 16,384 backends between them, and port ranges can take
+16,384 table entries per address family (at most 30 a range).
+
+`rivoractl validate` and `rivorad` refuse a static config beyond these limits. In Kubernetes there is no one
+config to check: if the table fills, a VIP that needs a larger slice gets a smaller one, which spreads flows
+less evenly and is logged, and a new VIP that cannot get any slice fails to reconcile.
+
+The Maglev table takes about 32 MiB of kernel memory on every node, whatever the number of VIPs, and on
+kernel 5.11 and later it counts against `rivorad`'s memory limit. The affinity and NAT flow tables are LRU
+maps; watch their occupancy with [`rivora_conntrack_*`](metrics.md#flow-tables).
