@@ -123,6 +123,7 @@ type serviceEntry struct {
 	weightOverrides map[string]uint32 // "addr:port" -> operator-set weight
 	backendIDs      map[string]uint32 // "addr:port" -> backend_id, this VIP's current backend set
 	extent          extent            // this VIP's slice of the shared maglev_table
+	members         map[uint32]bool   // backend IDs published in service_member_map
 
 	// tableMembers names the backends the table in extent was built over, and table holds the
 	// backend IDs written to it. Both are empty when unknown (a new or adopted VIP, or after a
@@ -510,6 +511,7 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 		if _, keep := desired[name]; keep {
 			continue
 		}
+		d.removeMemberLocked(entry, id) // before the ID can be reused
 		d.releaseBackendLocked(name, id)
 		delete(entry.backendIDs, name)
 		backendSetChanged = true
@@ -527,6 +529,11 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 		}
 		entry.backendIDs[name] = id
 		backendSetChanged = true
+	}
+
+	// Before the table names them: a new backend's connections are checked against this.
+	if err := d.syncMembersLocked(entry); err != nil {
+		return fmt.Errorf("vip %s: %w", key, err)
 	}
 
 	d.applyProbeLocked(entry, vip.HealthCheck)
@@ -568,6 +575,9 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 	}
 	if vip.IsRange() {
 		sc.Flags |= bpfmaps.SvcRange
+	}
+	if d.dp.Maps[bpfmaps.MapServiceMember] != nil {
+		sc.Flags |= bpfmaps.SvcMembers
 	}
 	if vip.SourceNAT {
 		sc.Flags |= bpfmaps.SvcSNAT
@@ -1037,6 +1047,9 @@ func (d *Dataplane) removeVIPLocked(key string) error {
 
 	for name, id := range entry.backendIDs {
 		d.releaseBackendLocked(name, id)
+	}
+	for id := range entry.members {
+		d.removeMemberLocked(entry, id)
 	}
 
 	delete(d.unclaimed, key)

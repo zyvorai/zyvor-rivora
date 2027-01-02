@@ -147,6 +147,9 @@ const (
 	SvcRange = 0x1
 	// SvcSNAT marks a full-NAT VIP whose flows are also source-NATed (RIVORA_SVC_SNAT).
 	SvcSNAT = 0x2
+	// SvcMembers says the service's backends are listed in service_member_map
+	// (RIVORA_SVC_MEMBERS). An older pinned service_config lacks it.
+	SvcMembers = 0x4
 )
 
 // Session affinity: what the Maglev slot is chosen from. Mirrors
@@ -299,6 +302,19 @@ type NATReverseVal6 struct {
 // wrapper.
 type Addr6Key struct {
 	Addr [16]byte
+}
+
+// MapServiceMember lists each service's backends, which the datapath checks before it
+// keeps a remembered flow on one.
+const MapServiceMember = "service_member_map"
+
+// MaxServiceMembers mirrors the max_entries of service_member_map.
+const MaxServiceMembers = 131072
+
+// ServiceMember mirrors struct service_member.
+type ServiceMember struct {
+	ServiceID uint32
+	BackendID uint32
 }
 
 // MaxAffinityMembers mirrors the max_entries of affinity_member_map.

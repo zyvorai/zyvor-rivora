@@ -233,6 +233,9 @@ func (d *Dataplane) adoptLocked() (AdoptSummary, error) {
 		}
 		sum.Adopted++
 	}
+	if err := d.adoptMembersLocked(); err != nil {
+		return sum, err
+	}
 	if err := d.reserveOrphansLocked(); err != nil {
 		return sum, err
 	}

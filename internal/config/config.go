@@ -18,6 +18,8 @@ import (
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/zyvorai/rivora/internal/bpfmaps"
 )
 
 type Mode string
@@ -966,6 +968,13 @@ func (c Config) Validate() error {
 	}
 	if err := c.checkRanges(); err != nil {
 		return err
+	}
+	members := 0
+	for _, v := range c.VIPs {
+		members += len(v.Backends)
+	}
+	if members > bpfmaps.MaxServiceMembers {
+		return fmt.Errorf("the VIPs list %d backends in all; the datapath holds %d", members, bpfmaps.MaxServiceMembers)
 	}
 	for _, v := range c.VIPs {
 		vipIP := net.ParseIP(v.Address)

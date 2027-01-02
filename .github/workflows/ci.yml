@@ -39,7 +39,7 @@ jobs:
       run: |
         sudo apt-get update -qq && sudo apt-get install -y -qq clang llvm libelf-dev
         make bpf
-        sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" go test -count=1 -run 'TestKubernetesModeAdopts|TestPruneUnclaimed|TestMaglev|TestAdminState' -v ./internal/dataplane
+        sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" go test -count=1 -run 'TestKubernetesModeAdopts|TestPruneUnclaimed|TestMaglev|TestAdminState|TestXDP' -v ./internal/dataplane
         sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" go test -count=1 -run 'TestResizePinned' -v ./internal/loader
     - run: gofmt -l . | tee /tmp/fmt.out && [ ! -s /tmp/fmt.out ]
   security:

@@ -17,6 +17,12 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- A new connection could be sent to a backend that had left its VIP, or was draining, because the flow
+  remembered for its 5-tuple was followed after checking only the backend's health; a reused backend ID could
+  send it to another VIP's backend. A TCP SYN is now always placed afresh, and a remembered flow is kept only
+  while its backend is still one of the VIP's. So an established connection to a backend *removed* from a VIP
+  (not merely draining) is now moved, and reset, even if another VIP still uses that backend. One new pinned
+  map, `service_member_map`; no existing map changes shape.
 - BGP in Kubernetes: `bgp.routerId`, also the IPv4 next hop, is one value for the whole DaemonSet, so every node
   advertised the same next hop. Left empty it is now each node's own address (it was refused before). If you
   set it in a multi-node cluster, remove it.

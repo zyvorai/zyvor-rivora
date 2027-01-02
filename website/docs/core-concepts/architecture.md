@@ -74,7 +74,10 @@ For each packet arriving on the attached interface, `xdp_ingress` does, in order
    longest-prefix lookup in the port-range tries. No match means `XDP_PASS`.
 4. **Rate-limit.** For TCP SYNs, a per-source token bucket (per VIP if it has its own limit, else the
    node-wide one, if enabled). Over the limit is a drop, counted per VIP.
-5. **Pick a backend.** If the flow is in `connection_affinity_map` and its backend is healthy, use it.
+5. **Pick a backend.** A TCP SYN opens a new connection and is always placed afresh. Any other packet whose
+   flow is in `connection_affinity_map` stays on that backend while it is still one of the VIP's backends
+   (`service_member_map`) and not down; a draining backend keeps its flows. UDP has no SYN, so a client that
+   reuses a source port counts as the same flow, and stays on a draining backend until it is removed.
    Otherwise hash (the 5-tuple, or the source address for `sessionAffinity: clientIP`) into the VIP's slice
    of the **Maglev table** (skipping, within a bounded probe window, a backend that became unavailable and whose
    table is not yet rewritten) and
@@ -117,6 +120,7 @@ All maps are pinned under `/sys/fs/bpf/rivora-lb` and outlive `rivorad`.
 | `backend_map`, `backend_map6` | Backend ID to address, port and MAC. |
 | `backend_health_map` | Backend ID to healthy, draining or down. |
 | `connection_affinity_map`, `..6` | Sticky flow to backend (LRU). |
+| `service_member_map` | Which backends each service has. |
 | `nat_reverse_map`, `..6` | NAT return-path mappings (LRU), shared between the two programs. |
 | `frag_map`, `frag_rev_map`, `..6` | Fragment tracking for the request and reply directions (LRU). |
 | `stats_map`, `drop_stats_map` | Per-CPU packet, byte and per-reason drop counters. |
