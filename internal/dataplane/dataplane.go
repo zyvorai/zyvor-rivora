@@ -67,8 +67,10 @@ type BackendStatus struct {
 	Healthy       bool   `json:"healthy"`
 	State         string `json:"state"`
 	AdminDraining bool   `json:"adminDraining,omitempty"`
-	Packets       uint64 `json:"packets"`
-	Bytes         uint64 `json:"bytes"`
+	// Ejected is set while passive outlier detection has taken the backend out.
+	Ejected bool   `json:"ejected,omitempty"`
+	Packets uint64 `json:"packets"`
+	Bytes   uint64 `json:"bytes"`
 }
 
 // PortLabel is the VIP's port as text: "443", or "30000-30100" for a range.
@@ -150,7 +152,9 @@ type backendState struct {
 	// from draining so a reconciler clearing its own terminating state can't
 	// silently undo an operator's drain, and vice versa.
 	adminDraining bool
-	refCount      int
+	// ejected is passive outlier detection's: like a drain, no new flows.
+	ejected  bool
+	refCount int
 }
 
 type Dataplane struct {
@@ -246,6 +250,9 @@ func (d *Dataplane) Apply(iface *net.Interface) error {
 		return err
 	}
 	if err := d.applyTunnelConfig(iface); err != nil {
+		return err
+	}
+	if err := d.applyOutlierConfig(); err != nil {
 		return err
 	}
 
@@ -523,6 +530,7 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 	}
 
 	d.applyProbeLocked(entry, vip.HealthCheck)
+	d.restoreEjectedLocked(entry)
 
 	oldWeights := make(map[string]uint32, len(entry.vip.Backends))
 	for _, b := range entry.vip.Backends {
@@ -989,7 +997,7 @@ func (st *backendState) health() uint8 {
 	switch {
 	case !st.probeHealthy:
 		return bpfmaps.HealthDown
-	case st.draining || st.adminDraining:
+	case st.draining || st.adminDraining || st.ejected:
 		return bpfmaps.HealthDraining
 	}
 	return bpfmaps.HealthHealthy
@@ -1000,6 +1008,11 @@ func (st *backendState) health() uint8 {
 func (d *Dataplane) applyHealthLocked(id uint32) error {
 	if err := d.writeHealthLocked(id); err != nil {
 		return err
+	}
+	for _, entry := range d.services {
+		if slices.Contains(slices.Collect(maps.Values(entry.backendIDs)), id) {
+			d.restoreEjectedLocked(entry)
+		}
 	}
 	return d.refreshTablesLocked(id)
 }
@@ -1298,6 +1311,7 @@ func (d *Dataplane) Statuses() ([]Status, error) {
 			if bst := d.backendStates[id]; bst != nil {
 				bs.Address, bs.Port = bst.address, bst.port
 				bs.AdminDraining = bst.adminDraining
+				bs.Ejected = bst.ejected
 			}
 			if s, err := sumStats(statsMap, 1+id); err == nil {
 				bs.Packets, bs.Bytes = s.Packets, s.Bytes

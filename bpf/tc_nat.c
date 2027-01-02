@@ -19,6 +19,7 @@
 #include <linux/pkt_cls.h>
 
 #include "rivora_common.h"
+#include "rivora_outlier.h"
 
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH);
@@ -103,6 +104,18 @@ static __always_inline int handle_ipv4(void *data_end, struct iphdr *iph)
     struct nat_reverse_val *rv = bpf_map_lookup_elem(&nat_reverse_map, &rk);
     if (!rv)
         return TC_ACT_OK; /* not a flow we NAT'd (or affinity already expired) */
+
+    if (iph->protocol == IPPROTO_TCP_ && outlier_enabled()) {
+        struct tcphdr *t = l4;
+        if ((void *)(t + 1) > data_end)
+            return TC_ACT_OK;
+        /* Keyed as xdp_ingress saw the connection: client to VIP. */
+        struct conn_key ck = {
+            .saddr = iph->daddr, .daddr = rv->vip_addr,
+            .sport = dport, .dport = rv->vip_port, .proto = IPPROTO_TCP_,
+        };
+        outlier_reply(&syn_track_map, &ck, t->syn, t->ack, t->rst, t->seq);
+    }
 
     __u32 old_saddr = iph->saddr;
     __u32 new_saddr = rv->vip_addr;
@@ -199,6 +212,16 @@ static __always_inline int handle_ipv6(void *data_end, struct ipv6hdr *iph)
     struct nat_reverse_val6 *rv = bpf_map_lookup_elem(&nat_reverse_map6, &rk);
     if (!rv)
         return TC_ACT_OK; /* not a flow we NAT'd (or affinity already expired) */
+
+    if (proto == IPPROTO_TCP_ && outlier_enabled()) {
+        struct tcphdr *t = (void *)(iph + 1) + (w.off & 0xff);
+        if ((void *)(t + 1) > data_end)
+            return TC_ACT_OK;
+        struct conn_key6 ck = {.sport = dport, .dport = rv->vip_port, .proto = IPPROTO_TCP_};
+        __builtin_memcpy(ck.saddr, &iph->daddr, 16);
+        __builtin_memcpy(ck.daddr, rv->vip_addr, 16);
+        outlier_reply(&syn_track_map6, &ck, t->syn, t->ack, t->rst, t->seq);
+    }
 
     __u8 old_saddr[16], new_saddr[16];
     __builtin_memcpy(old_saddr, &iph->saddr, 16);

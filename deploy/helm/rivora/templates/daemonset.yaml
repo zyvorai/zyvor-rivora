@@ -49,6 +49,16 @@ spec:
             {{- if .Values.rivorad.persistAdminState }}
             - -admin-state-file=/var/lib/rivora/admin-state.json
             {{- end }}
+            {{- with .Values.rivorad.outlierDetection }}
+            {{- if .enabled }}
+            - -outlier-detection=true
+            - -outlier-window={{ .window }}
+            - -outlier-min-failures={{ .minFailures }}
+            - -outlier-failure-percent={{ .failurePercent }}
+            - -outlier-ejection-time={{ .ejectionTime }}
+            - -outlier-max-ejected-percent={{ .maxEjectedPercent }}
+            {{- end }}
+            {{- end }}
             {{- if and .Values.bgp.enabled .Values.bgp.configSecret }}
             - -bgp-config=/etc/rivora/bgp/bgp.yaml
             {{- else }}

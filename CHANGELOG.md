@@ -26,10 +26,16 @@ Notable changes per release. How to move between releases:
 
 - `healthCheck.type: udp` with optional `send` and `expect`, in a static config and in `ServicePolicy`
   (apply the CRDs by hand).
-
-
+- `vips[].affinityTimeout` (static config): the same memory for `sessionAffinity: clientIP`. Unset keeps the
+  stateless behaviour. New pinned BPF maps only; no existing map changes shape.
+- `rivorad -admin-state-file` (chart `rivorad.persistAdminState`) keeps operator drains and weight overrides
+  across restarts. Off by default.
 - gRPC health checks over TLS: `healthCheck.type: grpcs`, in a static config and in `ServicePolicy`. The
   certificate is not verified; `host` sets the SNI. Apply the CRDs by hand before using it in Kubernetes.
+- Passive outlier detection (off by default): a backend whose real TCP connections are refused or go
+  unanswered is taken out of rotation for a while, without waiting for a probe. `outlierDetection` in a static
+  config, `rivorad -outlier-detection` / chart `rivorad.outlierDetection` in Kubernetes. Adds
+  `rivora_backend_ejected`. New pinned BPF maps only; no existing map changes shape.
 
 ## 0.2.0 - 2027-01-02
 

@@ -78,7 +78,13 @@ func main() {
 		healthFail     = flag.Int("health-fail-threshold", 2, "consecutive failures before marking a backend down; only used with -kubernetes")
 		healthSuccess  = flag.Int("health-success-threshold", 2, "consecutive successes before marking a backend healthy; only used with -kubernetes")
 
-		adminStateFile = flag.String("admin-state-file", "", "file that keeps operator drains and weight overrides (rivoractl drain/weight) across restarts; empty (the default) forgets them on restart")
+		adminStateFile  = flag.String("admin-state-file", "", "file that keeps operator drains and weight overrides (rivoractl drain/weight) across restarts; empty (the default) forgets them on restart")
+		outlierOn       = flag.Bool("outlier-detection", false, "passive outlier detection: eject a backend whose real TCP connections are refused or go unanswered; only used with -kubernetes (static-YAML mode reads the outlierDetection section of -config)")
+		outlierWindow   = flag.Duration("outlier-window", config.DefaultOutlierDetection().Window, "how far back -outlier-detection looks")
+		outlierMin      = flag.Int("outlier-min-failures", config.DefaultOutlierDetection().MinFailures, "failed connections within -outlier-window needed to eject")
+		outlierPercent  = flag.Int("outlier-failure-percent", config.DefaultOutlierDetection().FailurePercent, "and the share of attempts they must be")
+		outlierEjection = flag.Duration("outlier-ejection-time", config.DefaultOutlierDetection().EjectionTime, "how long a first ejection lasts")
+		outlierMax      = flag.Int("outlier-max-ejected-percent", config.DefaultOutlierDetection().MaxEjectedPercent, "largest share of a VIP's backends ejected at once (one is always allowed)")
 
 		rateLimitOn    = flag.Bool("rate-limit", false, "enable per-source-IP SYN-flood rate limiting; only used with -kubernetes (static-YAML mode reads this from -config's rateLimit section instead)")
 		rateLimitPPS   = flag.Uint64("rate-limit-pps", 0, "per-source-IP new-connection (SYN) packets/sec allowed when -rate-limit is set; only used with -kubernetes")
@@ -166,6 +172,10 @@ func main() {
 				FailThreshold:    *healthFail,
 				SuccessThreshold: *healthSuccess,
 			},
+			OutlierDetection: config.OutlierDetection{
+				Enabled: *outlierOn, Window: *outlierWindow, MinFailures: *outlierMin,
+				FailurePercent: *outlierPercent, EjectionTime: *outlierEjection, MaxEjectedPercent: *outlierMax,
+			},
 			RateLimit: config.RateLimit{
 				Enabled:                   *rateLimitOn,
 				PerSourcePacketsPerSecond: *rateLimitPPS,
@@ -174,6 +184,10 @@ func main() {
 		}
 		if err := cfg.XDPMode.Validate(); err != nil {
 			logger.Error("-xdp-mode", "err", err)
+			os.Exit(1)
+		}
+		if err := cfg.OutlierDetection.Validate(); err != nil {
+			logger.Error("outlier detection flags", "err", err)
 			os.Exit(1)
 		}
 		if *rateLimitOn && (*rateLimitPPS == 0 || *rateLimitBurst == 0) {
@@ -362,6 +376,15 @@ func main() {
 	refreshTargets()
 	go checker.Run()
 	defer checker.Stop()
+
+	if cfg.OutlierDetection.Enabled {
+		go watchOutliers(ctx, logger, cfg.OutlierDetection, plane, func() {
+			if bgpSpeaker != nil {
+				bgpSpeaker.AnnounceNow()
+			}
+		})
+		logger.Info("passive outlier detection enabled", "window", cfg.OutlierDetection.Window, "min_failures", cfg.OutlierDetection.MinFailures, "failure_percent", cfg.OutlierDetection.FailurePercent)
+	}
 
 	if bgpSpeaker != nil {
 		go func() {

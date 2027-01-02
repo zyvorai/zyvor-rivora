@@ -32,6 +32,7 @@ and `mode`. **Backend metrics** carry `vip` and `backend` (`address:port`).
 | `rivora_backend_bytes_total` | counter | vip, backend, protocol | Bytes forwarded to the backend. |
 | `rivora_backend_healthy` | gauge | vip, backend, protocol | 1 when the active health checker considers it healthy. |
 | `rivora_backend_draining` | gauge | vip, backend, protocol | 1 while it takes no new flows: an operator drain or a terminating Kubernetes endpoint. |
+| `rivora_backend_ejected` | gauge | vip, backend, protocol | 1 while passive outlier detection has it out of rotation (it also counts as draining). |
 | `rivora_backend_weight` | gauge | vip, backend, protocol | Its Maglev weight. |
 | `rivora_dataplane_scrape_errors_total` | gauge | | 1 when the last scrape could not read the BPF maps, else 0 (despite the name). |
 

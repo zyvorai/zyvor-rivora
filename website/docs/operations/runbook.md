@@ -405,6 +405,31 @@ health endpoint fails while a plain TCP connect to its service port still
 succeeds, and `rivora_vip_dropped_packets_total{reason="no_healthy_backend"}`
 starts counting if that was the VIP's only backend.
 
+## Passive outlier detection
+
+Probes test what you point them at. Passive outlier detection (off by default) watches real TCP connections
+instead, and takes a backend out of rotation when they fail:
+
+- **refused:** the backend resets the SYN. Seen in full-NAT (`mode: nat`, and so every Kubernetes Service),
+  where replies pass back through this node.
+- **unanswered:** the client sends its SYN again. Seen in every mode. It needs a client that waits long enough
+  to retransmit (about a second), and it cannot tell a dead backend from a reply lost on the way to the
+  client, which is why a ratio is required as well as a count.
+
+An ejected backend takes no new connections and keeps its established ones, like a drain. It shows as
+`draining (ejected)` in `rivoractl`, and in `rivora_backend_ejected`. It returns after `ejectionTime`, and
+is ejected again, for longer, if it still fails. A VIP is never left without a healthy backend: if the
+others fail their probes, ejections are lifted.
+
+```yaml
+outlierDetection: {enabled: true}   # static config; see the configuration reference for thresholds
+```
+
+In Kubernetes: `--set rivorad.outlierDetection.enabled=true`. Each node decides from its own traffic.
+
+Limits: TCP only; HTTP error statuses are not seen (use an `http` probe); ejections are forgotten on a
+restart.
+
 ## Reloading the config without a restart
 
 For a static-YAML node, edit `/etc/rivora/config.yaml`, check it, then reload:

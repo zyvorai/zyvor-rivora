@@ -380,6 +380,50 @@ type HealthCheck struct {
 	SuccessThreshold int           `yaml:"successThreshold"`
 }
 
+// OutlierDetection configures passive outlier detection.
+type OutlierDetection struct {
+	// Enabled turns on passive outlier detection: a backend whose real TCP
+	// connections are refused or go unanswered is taken out of rotation for a
+	// while. Off by default.
+	Enabled bool `yaml:"enabled"`
+	// A backend is ejected when, within Window, at least MinFailures connection
+	// attempts failed and they are at least FailurePercent of all attempts.
+	Window         time.Duration `yaml:"window"`
+	MinFailures    int           `yaml:"minFailures"`
+	FailurePercent int           `yaml:"failurePercent"`
+	// EjectionTime is how long the first ejection lasts; one that follows soon
+	// after lasts that much longer again, up to ten times.
+	EjectionTime time.Duration `yaml:"ejectionTime"`
+	// MaxEjectedPercent caps the share of one VIP's backends ejected at once. One
+	// may always be ejected, and the last healthy backend never is.
+	MaxEjectedPercent int `yaml:"maxEjectedPercent"`
+}
+
+// DefaultOutlierDetection is what an unset field means.
+func DefaultOutlierDetection() OutlierDetection {
+	return OutlierDetection{Window: 10 * time.Second, MinFailures: 5, FailurePercent: 50, EjectionTime: 30 * time.Second, MaxEjectedPercent: 50}
+}
+
+// Validate checks the settings of an enabled detector.
+func (o OutlierDetection) Validate() error {
+	if !o.Enabled {
+		return nil
+	}
+	switch {
+	case o.Window < time.Second:
+		return fmt.Errorf("outlierDetection: window %s must be at least 1s", o.Window)
+	case o.MinFailures < 1:
+		return fmt.Errorf("outlierDetection: minFailures must be at least 1")
+	case o.FailurePercent < 1 || o.FailurePercent > 100:
+		return fmt.Errorf("outlierDetection: failurePercent must be 1 to 100")
+	case o.EjectionTime < time.Second:
+		return fmt.Errorf("outlierDetection: ejectionTime %s must be at least 1s", o.EjectionTime)
+	case o.MaxEjectedPercent < 0 || o.MaxEjectedPercent > 100:
+		return fmt.Errorf("outlierDetection: maxEjectedPercent must be 0 to 100")
+	}
+	return nil
+}
+
 // RateLimit is an opt-in, per-source-IP token bucket applied to new TCP
 // connections (SYN packets only) across every VIP this node owns —
 // established connections' data packets and all UDP traffic are
@@ -715,8 +759,10 @@ type Config struct {
 	APIListen     string      `yaml:"apiListen"`
 	HealthCheck   HealthCheck `yaml:"healthCheck"`
 	RateLimit     RateLimit   `yaml:"rateLimit"`
-	BGP           BGP         `yaml:"bgp"`
-	VIPs          []VIP       `yaml:"vips"`
+
+	OutlierDetection OutlierDetection `yaml:"outlierDetection"`
+	BGP              BGP              `yaml:"bgp"`
+	VIPs             []VIP            `yaml:"vips"`
 }
 
 // HasNATVIP reports whether any of vips forwards in full-NAT mode. rivorad
@@ -763,6 +809,9 @@ func RestartRequired(running, next Config) []string {
 	if running.HealthCheck != next.HealthCheck {
 		changed = append(changed, "healthCheck")
 	}
+	if running.OutlierDetection != next.OutlierDetection {
+		changed = append(changed, "outlierDetection")
+	}
 	if running.RateLimit != next.RateLimit {
 		changed = append(changed, "rateLimit")
 	}
@@ -774,8 +823,9 @@ func RestartRequired(running, next Config) []string {
 
 func defaults() Config {
 	return Config{
-		XDPMode:   XDPGeneric,
-		APIListen: "127.0.0.1:9870",
+		OutlierDetection: DefaultOutlierDetection(),
+		XDPMode:          XDPGeneric,
+		APIListen:        "127.0.0.1:9870",
 		HealthCheck: HealthCheck{
 			Interval:         3 * time.Second,
 			Timeout:          time.Second,

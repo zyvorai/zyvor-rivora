@@ -26,6 +26,7 @@
 #include <linux/in.h>
 
 #include "rivora_common.h"
+#include "rivora_outlier.h"
 
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
@@ -983,7 +984,8 @@ static __always_inline int handle_ipv4(struct xdp_md *ctx, void *data, void *dat
         return XDP_PASS;
 
     __u16 sport, dport;
-    __u8 is_syn = 0;
+    __u8 is_syn = 0, is_first_syn = 0;
+    __u32 tcp_seq = 0;
     void *l4 = (void *)iph + (iph->ihl * 4);
 
     if (iph->protocol == IPPROTO_TCP_) {
@@ -993,6 +995,8 @@ static __always_inline int handle_ipv4(struct xdp_md *ctx, void *data, void *dat
         sport = tcph->source;
         dport = tcph->dest;
         is_syn = tcph->syn;
+        is_first_syn = tcph->syn && !tcph->ack;
+        tcp_seq = tcph->seq;
     } else {
         struct udphdr *udph = l4;
         if ((void *)(udph + 1) > data_end)
@@ -1061,6 +1065,9 @@ static __always_inline int handle_ipv4(struct xdp_md *ctx, void *data, void *dat
         }
         bpf_map_update_elem(&connection_affinity_map, &ck, &backend_id, BPF_ANY);
     }
+
+    if (is_first_syn && outlier_enabled())
+        outlier_syn(&syn_track_map, &ck, tcp_seq, backend_id);
 
     struct backend_info *be = bpf_map_lookup_elem(&backend_map, &backend_id);
     if (!be) {
@@ -1296,7 +1303,8 @@ static __always_inline int handle_ipv6(struct xdp_md *ctx, void *data, void *dat
     const __u8 first_fragment = w.is_frag && w.more;
 
     __u16 sport, dport;
-    __u8 is_syn = 0;
+    __u8 is_syn = 0, is_first_syn = 0;
+    __u32 tcp_seq = 0;
     void *l4 = (void *)(iph + 1) + (w.off & 0xff);
 
     if (proto == IPPROTO_TCP_) {
@@ -1306,6 +1314,8 @@ static __always_inline int handle_ipv6(struct xdp_md *ctx, void *data, void *dat
         sport = tcph->source;
         dport = tcph->dest;
         is_syn = tcph->syn;
+        is_first_syn = tcph->syn && !tcph->ack;
+        tcp_seq = tcph->seq;
     } else {
         struct udphdr *udph = l4;
         if ((void *)(udph + 1) > data_end)
@@ -1368,6 +1378,9 @@ static __always_inline int handle_ipv6(struct xdp_md *ctx, void *data, void *dat
         }
         bpf_map_update_elem(&connection_affinity_map6, &ck, &backend_id, BPF_ANY);
     }
+
+    if (is_first_syn && outlier_enabled())
+        outlier_syn(&syn_track_map6, &ck, tcp_seq, backend_id);
 
     struct backend_info6 *be = bpf_map_lookup_elem(&backend_map6, &backend_id);
     if (!be) {

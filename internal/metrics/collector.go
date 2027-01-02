@@ -49,6 +49,7 @@ type DataplaneCollector struct {
 	ctCached []dataplane.MapUsage
 
 	backendDraining *prometheus.Desc
+	backendEjected  *prometheus.Desc
 	vipDropped      *prometheus.Desc
 	vipUnserved     *prometheus.Desc
 	ctEntries       *prometheus.Desc
@@ -135,6 +136,11 @@ func NewDataplaneCollector(src StatusSource) *DataplaneCollector {
 			"Packets that matched a VIP but could not be served (no service configuration or backend entry), so they passed to the kernel stack instead of being load-balanced. Not drops.",
 			vipLabels, nil,
 		),
+		backendEjected: prometheus.NewDesc(
+			prometheus.BuildFQName(ns, "backend", "ejected"),
+			"Whether passive outlier detection has taken a backend out of rotation (1).",
+			backendLabels, nil,
+		),
 		backendDraining: prometheus.NewDesc(
 			prometheus.BuildFQName(ns, "backend", "draining"),
 			"Whether a backend is draining (1): it takes no new flows but established ones continue. Set by an operator drain or a terminating Kubernetes endpoint.",
@@ -186,6 +192,7 @@ func (c *DataplaneCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.backendWeight
 	ch <- c.scrapeErrors
 	ch <- c.backendDraining
+	ch <- c.backendEjected
 	ch <- c.vipDropped
 	ch <- c.vipUnserved
 	ch <- c.ctEntries
@@ -232,6 +239,11 @@ func (c *DataplaneCollector) Collect(ch chan<- prometheus.Metric) {
 				draining = 1.0
 			}
 			ch <- prometheus.MustNewConstMetric(c.backendDraining, prometheus.GaugeValue, draining, vip, backend, st.Protocol)
+			ejected := 0.0
+			if b.Ejected {
+				ejected = 1.0
+			}
+			ch <- prometheus.MustNewConstMetric(c.backendEjected, prometheus.GaugeValue, ejected, vip, backend, st.Protocol)
 		}
 	}
 
