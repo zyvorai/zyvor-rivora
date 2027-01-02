@@ -78,6 +78,8 @@ func main() {
 		healthFail     = flag.Int("health-fail-threshold", 2, "consecutive failures before marking a backend down; only used with -kubernetes")
 		healthSuccess  = flag.Int("health-success-threshold", 2, "consecutive successes before marking a backend healthy; only used with -kubernetes")
 
+		adminStateFile = flag.String("admin-state-file", "", "file that keeps operator drains and weight overrides (rivoractl drain/weight) across restarts; empty (the default) forgets them on restart")
+
 		rateLimitOn    = flag.Bool("rate-limit", false, "enable per-source-IP SYN-flood rate limiting; only used with -kubernetes (static-YAML mode reads this from -config's rateLimit section instead)")
 		rateLimitPPS   = flag.Uint64("rate-limit-pps", 0, "per-source-IP new-connection (SYN) packets/sec allowed when -rate-limit is set; only used with -kubernetes")
 		rateLimitBurst = flag.Uint64("rate-limit-burst", 0, "per-source-IP token-bucket burst size when -rate-limit is set; only used with -kubernetes")
@@ -281,6 +283,13 @@ func main() {
 	}
 
 	plane := dataplane.New(cfg, dp)
+	if *adminStateFile != "" {
+		if err := plane.LoadAdminState(*adminStateFile, func(err error) {
+			logger.Error("drains and weight overrides will not survive a restart", "err", err)
+		}); err != nil {
+			logger.Error("starting without the saved drains and weight overrides", "err", err)
+		}
+	}
 	if snatter != nil {
 		plane.SetSNATEnabler(snatter.Enable)
 	}
@@ -484,7 +493,7 @@ func main() {
 			firstPass = append(firstPass, initsync.New())
 			gwReconciler.SetInitTracker(firstPass[1])
 		}
-		if plane.Unclaimed() > 0 {
+		if plane.Unclaimed() > 0 || *adminStateFile != "" {
 			go func() {
 				if err := initsync.WaitAll(ctx, firstReconcileTimeout, firstPass...); err != nil {
 					if ctx.Err() == nil {
@@ -496,6 +505,7 @@ func main() {
 					logger.Warn("removed VIPs left programmed by an earlier run that no Service or Gateway wants any more", "vips", pruned)
 					onChange()
 				}
+				plane.ForgetUnclaimedAdminState()
 			}()
 		}
 

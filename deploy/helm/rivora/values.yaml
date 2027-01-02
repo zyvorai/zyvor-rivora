@@ -37,6 +37,9 @@ rivorad:
   # A ServicePolicy's sourceNAT overrides this per Service, and Services with
   # externalTrafficPolicy: Local are never source-NATed.
   sourceNAT: false
+  # persistAdminState keeps operator drains and weight overrides (rivoractl
+  # drain/weight) across pod restarts, in /var/lib/rivora on each node.
+  persistAdminState: false
   # xdpMode is how the XDP program attaches to that interface:
   #   generic  works on any interface, but runs after the driver and forgoes most
   #            of XDP's speed. The default, so nothing changes unless you opt in.

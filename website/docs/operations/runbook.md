@@ -113,9 +113,12 @@ rivoractl weight 12 0              # clear the override; configured weight appli
   down.
 - Weight overrides survive Kubernetes reconciles and static-config re-syncs, and
   are dropped if the backend leaves the VIP. Weights above 1000 are rejected.
-- **Not persisted.** Drains and overrides live in `rivorad`'s memory: a restart
-  (or pod recreation) reverts to the configured state. Put lasting changes in
-  the config or the Service.
+- **Forgotten on restart by default.** Run `rivorad -admin-state-file
+  /var/lib/rivora/admin-state.json` (chart: `rivorad.persistAdminState=true`) to
+  keep them across restarts and reboots. The file is per node and names backends
+  by address and port. An entry no VIP lists once start-up has finished is
+  dropped; a pod that takes a drained pod's address while `rivorad` is down
+  inherits the drain. Lasting changes still belong in the config or the Service.
 - Check a config file before deploying it with `rivoractl validate FILE`; it
   runs the same loader `rivorad` starts with and needs no running daemon.
 

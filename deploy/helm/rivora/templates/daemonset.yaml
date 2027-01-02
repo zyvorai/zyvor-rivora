@@ -46,6 +46,9 @@ spec:
             - -gateway-api={{ .Values.gatewayApi.enabled }}
             - -service-policy={{ .Values.servicePolicy.enabled }}
             - -source-nat={{ .Values.rivorad.sourceNAT }}
+            {{- if .Values.rivorad.persistAdminState }}
+            - -admin-state-file=/var/lib/rivora/admin-state.json
+            {{- end }}
             {{- if and .Values.bgp.enabled .Values.bgp.configSecret }}
             - -bgp-config=/etc/rivora/bgp/bgp.yaml
             {{- else }}
@@ -102,6 +105,10 @@ spec:
           volumeMounts:
             - name: bpffs
               mountPath: /sys/fs/bpf
+            {{- if .Values.rivorad.persistAdminState }}
+            - name: state
+              mountPath: /var/lib/rivora
+            {{- end }}
             {{- if and .Values.bgp.enabled .Values.bgp.configSecret }}
             - name: bgp-config
               mountPath: /etc/rivora/bgp
@@ -114,6 +121,12 @@ spec:
           hostPath:
             path: /sys/fs/bpf
             type: DirectoryOrCreate
+        {{- if .Values.rivorad.persistAdminState }}
+        - name: state
+          hostPath:
+            path: /var/lib/rivora
+            type: DirectoryOrCreate
+        {{- end }}
         {{- if and .Values.bgp.enabled .Values.bgp.configSecret }}
         - name: bgp-config
           secret:

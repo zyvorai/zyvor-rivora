@@ -22,6 +22,8 @@ Notable changes per release. How to move between releases:
 
 - `healthCheck.type: udp` with optional `send` and `expect`, in a static config and in `ServicePolicy`
   (apply the CRDs by hand).
+- `rivorad -admin-state-file` (chart `rivorad.persistAdminState`) keeps operator drains and weight overrides
+  across restarts. Off by default.
 - gRPC health checks over TLS: `healthCheck.type: grpcs`, in a static config and in `ServicePolicy`. The
   certificate is not verified; `host` sets the SNI. Apply the CRDs by hand before using it in Kubernetes.
 

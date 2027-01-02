@@ -368,7 +368,7 @@ func (d *Dataplane) adoptOneLocked(r rawVIP) error {
 			// checker starts every target healthy and only reports
 			// transitions, so a backend left Down in the map would never be
 			// flipped back up if it had since recovered.
-			st = &backendState{address: b.address, port: b.port, isV4: b.isV4, probeHealthy: true}
+			st = &backendState{address: b.address, port: b.port, isV4: b.isV4, probeHealthy: true, adminDraining: d.admin.pendingDrains[name]}
 			d.backendStates[b.id] = st
 		}
 		st.refCount++
