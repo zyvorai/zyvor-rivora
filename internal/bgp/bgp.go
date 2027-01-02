@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"reflect"
@@ -161,6 +162,19 @@ func (sp *Speaker) addPeer(ctx context.Context, p config.BGPPeer) error {
 	if port, ok := sp.remotePort[p.Address]; ok {
 		peer.Transport = &api.Transport{RemotePort: port}
 	}
+	if p.BFD {
+		// gobgp starts BFD only once it knows its source address: from here, or else from an
+		// established session. A router that holds BGP down while BFD is down (FRR does) would
+		// then wait for us, and we for it, for ever. So give it the address the route uses.
+		if src, err := sourceAddress(p.Address); err != nil {
+			sp.logger.Warn("no route to BFD peer yet; BFD starts only once BGP is established", "peer", p.Address, "err", err)
+		} else {
+			if peer.Transport == nil {
+				peer.Transport = &api.Transport{}
+			}
+			peer.Transport.LocalAddress = src
+		}
+	}
 	// The rule that keeps limited routes from this peer goes in before the peer does, so no route is
 	// exported to it ahead of the rule.
 	if err := sp.createPeerLimits(ctx, p.Address, denyList(p.Address, sp.restrict)); err != nil {
@@ -172,6 +186,17 @@ func (sp *Speaker) addPeer(ctx context.Context, p config.BGPPeer) error {
 	}
 	sp.peers[p.Address] = p
 	return nil
+}
+
+// sourceAddress returns the local address the kernel would use to reach peer. Nothing is sent.
+func sourceAddress(peer string) (string, error) {
+	conn, err := net.Dial("udp", net.JoinHostPort(peer, "179"))
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	addr, _, err := net.SplitHostPort(conn.LocalAddr().String())
+	return addr, err
 }
 
 // PeerChanges is what SetPeers did.

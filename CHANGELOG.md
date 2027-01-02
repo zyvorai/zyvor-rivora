@@ -17,6 +17,9 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- BGP with `bfd: true` against a router that holds BGP down while BFD is down (FRR): BFD only started once
+  BGP was established, so after `rivorad` died or lost the network the two waited for each other until the
+  router was reset. BFD now starts with the peer.
 - BGP in Kubernetes: `bgp.routerId`, also the IPv4 next hop, is one value for the whole DaemonSet, so every node
   advertised the same next hop. Left empty it is now each node's own address (it was refused before). If you
   set it in a multi-node cluster, remove it.
