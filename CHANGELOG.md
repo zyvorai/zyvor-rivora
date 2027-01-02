@@ -1,0 +1,42 @@
+# Changelog
+
+Notable changes per release. How to move between releases:
+[upgrade guide](website/docs/operations/upgrading.md).
+
+## Unreleased
+
+### Before you upgrade
+
+- **Apply the CRDs by hand.** `ServicePolicy` and `BGPPeer` changed, and Helm never updates CRDs on upgrade.
+- **Invalid `ServicePolicy` and `BGPPeer` values are now refused by the API server.** An object already stored
+  with one was being ignored by `rivorad`; fix it (see the upgrade guide).
+
+### Added
+
+- gRPC health checks (`healthCheck.type: grpc`), and per-VIP or per-`ServicePolicy` `interval`, `timeout`,
+  `failThreshold` and `successThreshold`.
+- CRD validation of durations, status ranges, probe fields per type, BGP communities and peer addresses.
+- `linux/arm64` images alongside `linux/amd64`.
+- The Helm chart as an OCI artifact: `oci://ghcr.io/zyvorai/charts/rivora`.
+
+### Fixed
+
+- The `rivorad` image exited at start-up: the kernel rejected its XDP program
+  (`symbol "memcmp": unsatisfied program reference`).
+- The chart defaulted to image tag `0.3.0`, which was never published.
+- The `rivora` CLI's embedded chart now carries the release's own version.
+
+### Changed
+
+- The [Free Use Addendum](FREE-USE-ADDENDUM.md) was added to the licence terms.
+- Built with Go 1.27.5; dependency updates, including security fixes.
+
+## 0.1.0 - 2026-12-07
+
+First tagged release: `amd64` images and `rivora` CLI binaries.
+
+Known problems:
+
+- The CLI's embedded chart asks for the unpublished image tag `0.3.0`; pass
+  `--set image.rivorad.tag=0.1.0 --set image.controller.tag=0.1.0`.
+- The `rivorad` source of this release has the construct behind the `memcmp` start-up failure listed above.
