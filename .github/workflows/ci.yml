@@ -200,6 +200,23 @@ jobs:
         echo "$out" | grep -q 'No resources found'
     - if: always()
       run: kind delete cluster --name rivora-cli-ci
+  # Real traffic through a multi-node cluster: L2 takeover and BGP ECMP against FRR.
+  cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install kind + kubectl
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        kind_version="$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" https://api.github.com/repos/kubernetes-sigs/kind/releases/latest | grep -o '"tag_name": *"[^"]*"' | cut -d'"' -f4)"
+        curl -fsSLo ./kind "https://kind.sigs.k8s.io/dl/${kind_version}/kind-linux-amd64"
+        chmod +x ./kind && sudo mv ./kind /usr/local/bin/kind
+        kubectl_version="$(curl -fsSL https://dl.k8s.io/release/stable.txt)"
+        curl -fsSLo ./kubectl "https://dl.k8s.io/release/${kubectl_version}/bin/linux/amd64/kubectl"
+        chmod +x ./kubectl && sudo mv ./kubectl /usr/local/bin/kubectl
+    - run: ./scripts/selftest-cluster.sh
   # The web console is committed as a built bundle (internal/api/ui), which rivorad
   # embeds. Nothing else notices if it drifts from web/src, e.g. a source change
   # whose bundle was never rebuilt, so rebuild it here and fail on any difference.
