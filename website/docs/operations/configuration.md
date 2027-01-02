@@ -98,6 +98,7 @@ vips:
 | `sessionAffinity` | `clientIP` sends every connection from one source address to one backend while the backend set is unchanged. Default `none` hashes the whole 5-tuple. |
 | `sourceNAT` | `mode: nat` only. `true` rewrites the client's address to this node's, so the backend's reply returns here without any routing; the backend no longer sees the client. Default `false`. See [source NAT](../core-concepts/forwarding-modes.md#source-nat-sourcenat). |
 | `healthCheck` | How this VIP's backends are probed. Unset means a TCP connect to the backend's service port. |
+| `affinityTimeout` | With `sessionAffinity: clientIP`, also remember each client's backend: it keeps it while the backend set changes, until it has opened no connection for this long (`1s` to `24h`, whole seconds). Unset: no memory. |
 | `rateLimit` | This VIP's own per-source SYN limit, replacing the node-wide one for this VIP (whether or not that is enabled). |
 | `bgpCommunities` | Communities added to this VIP's BGP route, on top of the speaker's own. |
 | `bgpPeers` | Limits this VIP's BGP route to the peers with these addresses. Unset means every peer. |

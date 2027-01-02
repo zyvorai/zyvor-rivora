@@ -336,6 +336,82 @@ static __always_inline int pick_backend(__u32 offset, __u32 size, __u32 local_sl
     return -1;
 }
 
+/* Timed sessionAffinity: clientIP. The stateless source hash keeps a client on one backend only
+ * while the backend set is unchanged; with a timeout set for the service, the client's choice is
+ * also remembered, and holds across such changes until it has been idle that long. Kept beside
+ * service_config_map so that map's layout does not change. */
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 1024); /* bpfmaps.MaxVIPs */
+    __type(key, __u32);   /* service_id */
+    __type(value, __u32); /* seconds; 0 = no timer */
+} affinity_timeout_map SEC(".maps");
+
+/* Which backends a timed service has, so a remembered one that has left it is not used. */
+struct affinity_member {
+    __u32 service_id;
+    __u32 backend_id;
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 16384); /* bpfmaps.MaxAffinityMembers */
+    __type(key, struct affinity_member);
+    __type(value, __u8);
+} affinity_member_map SEC(".maps");
+
+struct client_key {
+    __u32 service_id;
+    __u32 saddr;
+};
+struct client_key6 {
+    __u32 service_id;
+    __u8  saddr[16];
+};
+struct client_entry {
+    __u64 last_seen_ns;
+    __u32 backend_id;
+    __u32 pad;
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, 65536);
+    __type(key, struct client_key);
+    __type(value, struct client_entry);
+} client_affinity_map SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, 65536);
+    __type(key, struct client_key6);
+    __type(value, struct client_entry);
+} client_affinity_map6 SEC(".maps");
+
+static __always_inline __u32 affinity_timeout(__u32 service_id)
+{
+    __u32 *t = bpf_map_lookup_elem(&affinity_timeout_map, &service_id);
+    return t ? *t : 0;
+}
+
+/* The backend the client at key used less than timeout seconds ago, if it still serves this
+ * service and takes new flows. */
+static __always_inline int client_backend(void *map, const void *key, __u32 service_id, __u32 timeout,
+                                          __u32 *out_backend_id)
+{
+    struct client_entry *e = bpf_map_lookup_elem(map, key);
+    if (!e || bpf_ktime_get_ns() - e->last_seen_ns > (__u64)timeout * 1000000000ULL)
+        return -1;
+    struct affinity_member m = {.service_id = service_id, .backend_id = e->backend_id};
+    if (!bpf_map_lookup_elem(&affinity_member_map, &m))
+        return -1;
+    __u8 *healthy = bpf_map_lookup_elem(&backend_health_map, &m.backend_id);
+    if (!healthy || *healthy != RIVORA_HEALTH_HEALTHY)
+        return -1;
+    *out_backend_id = m.backend_id;
+    return 0;
+}
+
 /* DSR: send the frame back out the interface it came in on, addressed to the backend. The
  * VIP stays the destination IP, so the backend must have the VIP bound locally. */
 static __always_inline int dsr_forward(struct xdp_md *ctx, struct ethhdr *eth, const __u8 mac[6])
@@ -964,14 +1040,24 @@ static __always_inline int handle_ipv4(struct xdp_md *ctx, void *data, void *dat
     }
 
     if (!use_affinity) {
-        __u32 hash = cfg->affinity == RIVORA_AFFINITY_CLIENT_IP
-                         ? rivora_hash_src(iph->saddr)
-                         : rivora_hash5(iph->saddr, iph->daddr, sport, dport, iph->protocol);
-        __u32 local_slot = hash % cfg->maglev_size;
-        if (pick_backend(cfg->maglev_offset, cfg->maglev_size, local_slot, &backend_id) < 0) {
-            bump_stats(RIVORA_STATS_GLOBAL, 0, 1);
-            bump_drop(sid, RIVORA_DROP_NO_BACKEND);
-            return XDP_DROP; /* no healthy backend within probe window */
+        __u32 svc = *service_id;
+        __u32 timeout = cfg->affinity == RIVORA_AFFINITY_CLIENT_IP ? affinity_timeout(svc) : 0;
+        struct client_key client = {.service_id = svc};
+        client.saddr = iph->saddr;
+        if (!timeout || client_backend(&client_affinity_map, &client, svc, timeout, &backend_id) < 0) {
+            __u32 hash = cfg->affinity == RIVORA_AFFINITY_CLIENT_IP
+                             ? rivora_hash_src(iph->saddr)
+                             : rivora_hash5(iph->saddr, iph->daddr, sport, dport, iph->protocol);
+            __u32 local_slot = hash % cfg->maglev_size;
+            if (pick_backend(cfg->maglev_offset, cfg->maglev_size, local_slot, &backend_id) < 0) {
+                bump_stats(RIVORA_STATS_GLOBAL, 0, 1);
+                bump_drop(sid, RIVORA_DROP_NO_BACKEND);
+                return XDP_DROP; /* no healthy backend within probe window */
+            }
+        }
+        if (timeout) {
+            struct client_entry seen = {.last_seen_ns = bpf_ktime_get_ns(), .backend_id = backend_id};
+            bpf_map_update_elem(&client_affinity_map, &client, &seen, BPF_ANY);
         }
         bpf_map_update_elem(&connection_affinity_map, &ck, &backend_id, BPF_ANY);
     }
@@ -1261,14 +1347,24 @@ static __always_inline int handle_ipv6(struct xdp_md *ctx, void *data, void *dat
     }
 
     if (!use_affinity) {
-        __u32 hash = cfg->affinity == RIVORA_AFFINITY_CLIENT_IP
-                         ? rivora_hash_src_v6((__u8 *)&iph->saddr)
-                         : rivora_hash5_v6((__u8 *)&iph->saddr, (__u8 *)&iph->daddr, sport, dport, proto);
-        __u32 local_slot = hash % cfg->maglev_size;
-        if (pick_backend(cfg->maglev_offset, cfg->maglev_size, local_slot, &backend_id) < 0) {
-            bump_stats(RIVORA_STATS_GLOBAL, 0, 1);
-            bump_drop(sid, RIVORA_DROP_NO_BACKEND);
-            return XDP_DROP; /* no healthy backend within probe window */
+        __u32 svc = *service_id;
+        __u32 timeout = cfg->affinity == RIVORA_AFFINITY_CLIENT_IP ? affinity_timeout(svc) : 0;
+        struct client_key6 client = {.service_id = svc};
+        __builtin_memcpy(client.saddr, &iph->saddr, 16);
+        if (!timeout || client_backend(&client_affinity_map6, &client, svc, timeout, &backend_id) < 0) {
+            __u32 hash = cfg->affinity == RIVORA_AFFINITY_CLIENT_IP
+                             ? rivora_hash_src_v6((__u8 *)&iph->saddr)
+                             : rivora_hash5_v6((__u8 *)&iph->saddr, (__u8 *)&iph->daddr, sport, dport, proto);
+            __u32 local_slot = hash % cfg->maglev_size;
+            if (pick_backend(cfg->maglev_offset, cfg->maglev_size, local_slot, &backend_id) < 0) {
+                bump_stats(RIVORA_STATS_GLOBAL, 0, 1);
+                bump_drop(sid, RIVORA_DROP_NO_BACKEND);
+                return XDP_DROP; /* no healthy backend within probe window */
+            }
+        }
+        if (timeout) {
+            struct client_entry seen = {.last_seen_ns = bpf_ktime_get_ns(), .backend_id = backend_id};
+            bpf_map_update_elem(&client_affinity_map6, &client, &seen, BPF_ANY);
         }
         bpf_map_update_elem(&connection_affinity_map6, &ck, &backend_id, BPF_ANY);
     }

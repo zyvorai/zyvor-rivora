@@ -567,6 +567,9 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 	if err := d.applyServiceRateLimitLocked(entry.serviceID, vip.RateLimit); err != nil {
 		return fmt.Errorf("vip %s: %w", key, err)
 	}
+	if err := d.applyAffinityTimeoutLocked(entry.serviceID, vip.AffinityTimeout, slices.Collect(maps.Values(entry.backendIDs))); err != nil {
+		return fmt.Errorf("vip %s: %w", key, err)
+	}
 
 	if err := d.vipMapWrite(vip, entry.serviceID); err != nil {
 		return fmt.Errorf("vip %s: %w", key, err)
@@ -1024,6 +1027,7 @@ func (d *Dataplane) removeVIPLocked(key string) error {
 	_ = d.dp.Maps[bpfmaps.MapServiceConfig].Update(&entry.serviceID, &zero, ebpf.UpdateAny)
 	_ = d.applyServiceRateLimitLocked(entry.serviceID, config.VIPRateLimit{}) // a freed ID must not keep the last VIP's limit
 	d.resetDropStatsLocked(entry.serviceID)
+	_ = d.applyAffinityTimeoutLocked(entry.serviceID, 0, nil)
 
 	if entry.extent.size > 0 {
 		d.maglevAlloc.Free(entry.extent)

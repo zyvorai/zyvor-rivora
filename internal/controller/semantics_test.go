@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -146,6 +147,22 @@ func TestExportedEndpointsForPortIsUnfiltered(t *testing.T) {
 }
 
 // ---- sessionAffinity ----
+
+func TestSessionAffinityTimeout(t *testing.T) {
+	svc := &corev1.Service{}
+	if got := affinityTimeoutFor(svc); got != 0 {
+		t.Errorf("no affinity: timeout %s", got)
+	}
+	svc.Spec.SessionAffinity = corev1.ServiceAffinityClientIP
+	if got := affinityTimeoutFor(svc); got != 3*time.Hour {
+		t.Errorf("unset timeoutSeconds: %s, want the Kubernetes default of 3h", got)
+	}
+	seconds := int32(90)
+	svc.Spec.SessionAffinityConfig = &corev1.SessionAffinityConfig{ClientIP: &corev1.ClientIPConfig{TimeoutSeconds: &seconds}}
+	if got := affinityTimeoutFor(svc); got != 90*time.Second {
+		t.Errorf("timeoutSeconds 90: %s", got)
+	}
+}
 
 func TestSessionAffinityClientIPIsMapped(t *testing.T) {
 	sl := slice("http", 8080, onNode("10.1.0.1", "node-a", true, true))

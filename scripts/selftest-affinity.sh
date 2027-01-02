@@ -233,6 +233,41 @@ ONLY=$(echo "$FO" | mapping | awk '{print $2}' | sort -u | tr '\n' ' ')
 MOVED=$(join <(sort -k1,1 "${WORK}/map-before") <(echo "$FO" | mapping | sort -k1,1) | awk '$2 == "BACKEND-1" && $3 != "BACKEND-1"' | wc -l | tr -d ' ')
 [ "$MOVED" -eq 0 ] && pass "no client that was already on the survivor moved" || fail "${MOVED} client(s) on the survivor were moved"
 
+section "6. affinityTimeout: a client keeps its backend while the set changes, until it has been idle"
+ip netns exec "$NS_BE2" python3 -c '
+import socket
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("10.85.0.12", 8080)); s.listen(128)
+while True:
+    c, _ = s.accept(); c.sendall(b"BACKEND-2\n"); c.close()
+' >/dev/null 2>&1 &
+BE_PIDS+=($!)
+sleep 0.5
+# timed_config <affinityTimeout or ""> <one|both>: with both, new choices all but always go to
+# BACKEND-2 (weight 1000 to 1).
+timed_config() {
+    local backends="{address: 10.85.0.11, port: ${PORT}}"
+    [ "$2" = both ] && backends="${backends}, {address: 10.85.0.12, port: ${PORT}, weight: 1000}"
+    write_config
+    sed -i "s|^  - .*|  - {address: ${VIP}, port: ${PORT}, protocol: tcp, mode: nat, sessionAffinity: clientIP${1:+, affinityTimeout: $1}, backends: [${backends}]}|" "$CONFIG"
+}
+used() { fan_out "$1" "$2" 1 | awk '{print $2}' | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}'; }
+
+timed_config "" one; lb hup; got=$(used 1 5)
+[ "$got" = "BACKEND-1=5 " ] || fail "setup: ${got}"
+timed_config "" both; lb hup; got=$(used 1 5)
+[ "$got" = "BACKEND-2=5 " ] && pass "without a timeout, clients move as soon as the backend set changes" || fail "control: ${got}"
+
+timed_config 5s one; lb hup; got=$(used 6 10)
+[ "$got" = "BACKEND-1=5 " ] || fail "setup: ${got}"
+timed_config 5s both; lb hup; got=$(used 6 10)
+[ "$got" = "BACKEND-1=5 " ] && pass "with affinityTimeout, they keep their backend across the change" || fail "not sticky: ${got}"
+sleep 7
+got=$(used 6 10)
+[ "$got" = "BACKEND-2=5 " ] && pass "after being idle past the timeout, they are placed again" || fail "did not expire: ${got}"
+timed_config 5s one; lb hup; got=$(used 6 10)
+[ "$got" = "BACKEND-1=5 " ] && pass "a remembered backend that leaves the VIP is not used" || fail "after removal: ${got}"
+
 echo ""
 echo "summary: pass=${PASS} fail=${FAIL}"
 [ "$FAIL" -eq 0 ]

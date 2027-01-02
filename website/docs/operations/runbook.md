@@ -283,16 +283,16 @@ vips:
 For `type: LoadBalancer` Services, `rivorad` reads two Service fields.
 
 **`sessionAffinity: ClientIP` is honoured always.** All connections from one client
-address go to the same backend while the set of healthy, non-draining backends is
-unchanged, and when it
-changes Maglev moves only a small share of clients. The same behaviour is available
-to static configs as a VIP's `sessionAffinity: clientIP`
-(`config/examples/session-affinity.yaml`). Two differences from Kubernetes to know
-about:
+address go to the same backend, and keeps it when the backend set changes, until it
+has opened no connection for `sessionAffinityConfig.clientIP.timeoutSeconds` (3 hours
+unless set). A backend that is removed, down or draining is not kept. Static configs
+have the same with a VIP's `sessionAffinity: clientIP` and `affinityTimeout`; without
+the latter, stickiness is a pure function of the source address and the current backends
+(`config/examples/session-affinity.yaml`). To know about:
 
-- **There is no timeout.** Stickiness is a pure function of the source address and the
-  current backend set, so the Service's `sessionAffinityConfig.clientIP.timeoutSeconds`
-  is ignored.
+- **The memory is per node** (at most 65536 clients, least recently used evicted). With
+  several nodes behind BGP ECMP, after endpoints change one node can remember a client's
+  old backend while another places it afresh.
 - **A client behind a NAT or proxy is one client.** Everyone behind one address hashes
   identically, so a large NAT'd population lands on a single backend. That is what
   source-address affinity means, but it is easy to trip over with a corporate proxy.
