@@ -17,6 +17,8 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- Gateway API status: route and listener conditions were never updated after they were first written (a
+  route stayed `ResolvedRefs: False` after it was corrected).
 - BGP in Kubernetes: `bgp.routerId`, also the IPv4 next hop, is one value for the whole DaemonSet, so every node
   advertised the same next hop. Left empty it is now each node's own address (it was refused before). If you
   set it in a multi-node cluster, remove it.

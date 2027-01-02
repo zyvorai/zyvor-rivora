@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"sort"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -354,7 +355,9 @@ func (r *StatusReconciler) writeRouteStatus(ctx context.Context, gw *gwapi.Gatew
 	gen := cur.GetGeneration()
 	next := append([]gwapi.RouteParentStatus(nil), keep...)
 	for _, res := range results {
-		conds := old[parentKey(rr, res.pr)].Conditions
+		// A copy: SetStatusCondition writes into the slice, and changing the old status's own would
+		// make the comparison below find nothing to write.
+		conds := slices.Clone(old[parentKey(rr, res.pr)].Conditions)
 		set := func(t string, ok bool, okReason, badReason, msg string) {
 			status, reason := metav1.ConditionTrue, okReason
 			if !ok {
@@ -430,7 +433,7 @@ func (r *StatusReconciler) writeGatewayListeners(ctx context.Context, gw *gwapi.
 		if kinds == nil {
 			kinds = []gwapi.RouteGroupKind{}
 		}
-		conds := oldByName[l.Name].Conditions
+		conds := slices.Clone(oldByName[l.Name].Conditions) // a copy, as for routes
 		status := func(ok bool) metav1.ConditionStatus {
 			if ok {
 				return metav1.ConditionTrue
