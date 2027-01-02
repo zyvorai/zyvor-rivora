@@ -3,7 +3,7 @@
 Notable changes per release. How to move between releases:
 [upgrade guide](website/docs/operations/upgrading.md).
 
-## Unreleased
+## 0.2.0 - 2027-01-02
 
 ### Before you upgrade
 

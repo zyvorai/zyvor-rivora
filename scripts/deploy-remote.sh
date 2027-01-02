@@ -18,7 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-VERSION="0.1.0"
+VERSION="0.2.0"
 REMOTE_DIR=""
 DEPLOY_PROFILE="full"
 DEPLOY_LOG="${RIVORA_DEPLOY_LOG:-${HOME}/.rivora/deploy-$(date +%Y%m%d-%H%M%S).log}"
