@@ -48,6 +48,16 @@ kubectl rollout status daemonset/rivora-rivorad -n rivora-system
 A restarted `rivorad` adopts what the BPF maps still hold. If a release changes the shape of a map, the
 changelog says so.
 
+## A larger Maglev table
+
+`maglev_table` grows from 65,537 to 4,222,976 slots and `affinity_timeout_map` from 1,024 to 4,096 entries.
+`rivorad` rebuilds both pinned maps at start-up and carries their entries over, so VIPs and connections are
+kept. Allow about 32 MiB more memory per node.
+
+An older `rivorad` refuses to start on the larger maps. Before rolling back, on each node stop `rivorad`, run
+`rivorad -detach` if it uses `-persist-datapath`, and remove `/sys/fs/bpf/rivora-lb`. Connection affinity and
+counters are lost.
+
 ## Source NAT (new, off by default)
 
 Nothing changes unless you turn it on. No BPF map changed shape. To use

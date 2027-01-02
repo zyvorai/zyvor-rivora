@@ -71,7 +71,9 @@ const (
 	HealthHealthy  = 1
 	HealthDraining = 2
 
-	MaglevM = 65537
+	// MaglevM is the size of the shared maglev_table (RIVORA_MAGLEV_M): room for every one of
+	// MaxVIPs VIPs to have the smallest size class, 1031 slots.
+	MaglevM = MaxVIPs * 1031
 
 	// Map capacities compiled into bpf/xdp_ingress.c — mirrored here so Go
 	// code (the ID allocators) can enforce the same ceiling before ever

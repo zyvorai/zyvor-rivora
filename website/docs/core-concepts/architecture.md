@@ -124,7 +124,7 @@ All maps are pinned under `/sys/fs/bpf/rivora-lb` and outlive `rivorad`.
 | `iface_mac_map`, `tunnel_config_map` | The interface's MAC; the outer-header sources for tunnel modes. |
 
 Only maps keyed by a raw address have IPv6 siblings; the rest are address-family agnostic. Fixed
-capacities: 4096 VIPs, 8192 backends, 65,536 entries in each affinity and NAT table.
+capacities: 4096 VIPs, 8192 backends, 4,222,976 Maglev slots ([what that holds](../operations/configuration.md#capacity)), 65,536 entries in each affinity and NAT table.
 
 ## State, restarts and adoption
 

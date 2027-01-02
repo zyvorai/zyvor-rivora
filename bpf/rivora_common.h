@@ -541,7 +541,9 @@ _Static_assert(sizeof(struct tunnel_config) == 20, "tunnel_config ABI");
 #define RIVORA_AFFINITY_NONE 0
 #define RIVORA_AFFINITY_CLIENT_IP 1
 
-#define RIVORA_MAGLEV_M 65537u
+/* The shared maglev_table: 1031 slots (the smallest slice a VIP gets) for each of 4096 VIPs,
+ * about 32 MiB of kernel memory. Mirrors bpfmaps.MaglevM. */
+#define RIVORA_MAGLEV_M (4096u * 1031u)
 #define RIVORA_MAGLEV_PROBES 8
 
 /* Stats slots: index 0 = global totals, 1..N = per-backend (backend_id+1). */

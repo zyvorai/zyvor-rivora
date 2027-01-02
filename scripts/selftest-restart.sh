@@ -332,7 +332,7 @@ resize_scenario() {
     touch "${WORK}/GO"
     wait_for RESTARTED 300 || fail "resize: rivorad did not come back"
     [ "$(capacity)" = "4096 " ] && pass "resize: every flow table now has 4096 entries" || { fail "resize: capacity after = $(capacity)"; tail -20 "${WORK}/rivorad-resize.log"; }
-    grep -q "flow tables resized" "${WORK}/rivorad-resize.log" && pass "resize: the resize is logged" || fail "resize: not logged"
+    grep -q "pinned tables resized" "${WORK}/rivorad-resize.log" && pass "resize: the resize is logged" || fail "resize: not logged"
     wait_traffic && pass "resize: traffic flows afterwards" || fail "resize: no traffic after"
     touch "${WORK}/FINALSTOP"; wait_for FINAL_STOPPED 200
     touch "${WORK}/DETACH"; wait_for DETACHED 200
