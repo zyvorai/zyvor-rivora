@@ -1,0 +1,19 @@
+# Copyright 2027 Zyvor AI Labs · https://zyvor.dev
+# SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+# gRPC health checks (grpc.health.v1, cleartext) and per-VIP probe timing.
+interface: eth0
+# Node-wide timing; a VIP's healthCheck may override any of it.
+healthCheck: {interval: 3s, timeout: 1s, failThreshold: 2, successThreshold: 2}
+vips:
+  - address: 10.0.0.100
+    port: 50051
+    protocol: tcp
+    mode: nat
+    healthCheck:
+      type: grpc
+      service: shop.Cart      # omit to ask about the whole server
+      interval: 1s            # probe these backends more often
+      failThreshold: 3
+    backends:
+      - {address: 10.0.1.11, port: 50051}
+      - {address: 10.0.1.12, port: 50051}

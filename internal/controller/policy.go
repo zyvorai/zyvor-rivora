@@ -5,6 +5,7 @@ package controller
 import (
 	"fmt"
 	"sort"
+	"time"
 
 	discoveryv1 "k8s.io/api/discovery/v1"
 
@@ -38,6 +39,14 @@ func compilePolicy(p *v1alpha1.ServicePolicy) (*servicePolicy, error) {
 		out.probe = config.ProbeSpec{
 			Type: config.ProbeType(h.Type), Port: h.Port,
 			Path: h.Path, Host: h.Host, ExpectStatus: h.ExpectStatus,
+			Service: h.Service, FailThreshold: h.FailThreshold, SuccessThreshold: h.SuccessThreshold,
+		}
+		var err error
+		if out.probe.Interval, err = parseProbeDuration("interval", h.Interval); err != nil {
+			return nil, err
+		}
+		if out.probe.Timeout, err = parseProbeDuration("timeout", h.Timeout); err != nil {
+			return nil, err
 		}
 		if err := out.probe.Validate(); err != nil {
 			return nil, err
@@ -88,6 +97,19 @@ func compilePolicy(p *v1alpha1.ServicePolicy) (*servicePolicy, error) {
 		}
 	}
 	return out, nil
+}
+
+// parseProbeDuration parses an optional healthCheck duration; "" is unset (0).
+// An explicit "0s" is rejected rather than read as unset.
+func parseProbeDuration(field, v string) (time.Duration, error) {
+	if v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("healthCheck.%s: %q is not a positive duration such as \"5s\"", field, v)
+	}
+	return d, nil
 }
 
 // weightFor returns the weight an endpoint gets: its node's entry, else the

@@ -323,6 +323,11 @@ jobs:
     - name: HTTP health check selftest (open port + failing app, reload, bad config, veth/netns)
       if: ${{ !cancelled() }}
       run: sudo bash scripts/selftest-httpcheck.sh
+    - name: gRPC health check + per-VIP probe timing selftest (veth/netns)
+      if: ${{ !cancelled() }}
+      run: |
+        go build -o bin/grpchealthsrv ./scripts/grpchealthsrv
+        sudo bash scripts/selftest-grpccheck.sh
     - name: API auth selftest (roles, key rotation, failure metric, cert pinning, bad key config)
       if: ${{ !cancelled() }}
       run: sudo bash scripts/selftest-apiauth.sh

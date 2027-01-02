@@ -1,8 +1,8 @@
 // Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-// Package healthcheck runs active probes against backends (a TCP connect, or an
-// HTTP/HTTPS GET whose status is checked) and reports up/down transitions once
+// Package healthcheck runs active probes against backends (a TCP connect, an
+// HTTP/HTTPS GET whose status is checked, or a gRPC health check) and reports up/down transitions once
 // consecutive fail/success thresholds are crossed, so a single dropped probe
 // doesn't flap a backend out of rotation.
 package healthcheck
@@ -16,6 +16,10 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/zyvorai/rivora/internal/config"
 )
@@ -32,6 +36,11 @@ type Target struct {
 type state struct {
 	healthy     bool
 	consecutive int // consecutive results agreeing with the *opposite* of healthy
+
+	// Scheduling, used by Run.
+	interval time.Duration
+	next     time.Time
+	inflight bool
 }
 
 type Checker struct {
@@ -45,6 +54,7 @@ type Checker struct {
 	states  map[uint32]*state
 	targets []Target
 	stop    chan struct{}
+	wake    chan struct{} // the target set changed; Run reschedules
 }
 
 func New(interval, timeout time.Duration, failThreshold, successThreshold int, onChange func(uint32, bool)) *Checker {
@@ -56,21 +66,34 @@ func New(interval, timeout time.Duration, failThreshold, successThreshold int, o
 		OnChange:         onChange,
 		states:           map[uint32]*state{},
 		stop:             make(chan struct{}),
+		wake:             make(chan struct{}, 1),
 	}
 }
 
 // SetTargets replaces the checked backend set. Backends start healthy so
 // v0.1 doesn't have to wait a full check interval before a fresh config
-// serves any traffic; the first failed probe will take them out.
+// serves any traffic; the first failed probe will take them out. A target is
+// first probed one of its intervals after it is added.
 func (c *Checker) SetTargets(targets []Target) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.targets = targets
+	now := time.Now()
 	seen := map[uint32]bool{}
 	for _, t := range targets {
 		seen[t.BackendID] = true
-		if _, ok := c.states[t.BackendID]; !ok {
-			c.states[t.BackendID] = &state{healthy: true}
+		interval := c.interval(t)
+		s, ok := c.states[t.BackendID]
+		if !ok {
+			c.states[t.BackendID] = &state{healthy: true, interval: interval, next: now.Add(interval)}
+			continue
+		}
+		if s.interval != interval {
+			s.interval = interval
+			// A shorter interval applies now rather than after the old one runs out.
+			if due := now.Add(interval); due.Before(s.next) {
+				s.next = due
+			}
 		}
 	}
 	for id := range c.states {
@@ -78,6 +101,21 @@ func (c *Checker) SetTargets(targets []Target) {
 			delete(c.states, id)
 		}
 	}
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
+// interval is how often t is probed: its own setting, else the checker's.
+func (c *Checker) interval(t Target) time.Duration {
+	if t.Probe.Interval > 0 {
+		return t.Probe.Interval
+	}
+	if c.Interval > 0 {
+		return c.Interval
+	}
+	return 3 * time.Second
 }
 
 func (c *Checker) IsHealthy(backendID uint32) bool {
@@ -89,39 +127,60 @@ func (c *Checker) IsHealthy(backendID uint32) bool {
 	return false
 }
 
+// Run probes each target on its own interval until Stop. A slow backend delays
+// nobody else: a target whose previous probe is still running is skipped.
 func (c *Checker) Run() {
-	ticker := time.NewTicker(c.Interval)
-	defer ticker.Stop()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
 	for {
 		select {
 		case <-c.stop:
 			return
-		case <-ticker.C:
-			c.probeAll()
+		case <-c.wake:
+		case <-timer.C:
 		}
+		timer.Reset(c.startDue(time.Now()))
 	}
 }
 
 func (c *Checker) Stop() { close(c.stop) }
 
-func (c *Checker) probeAll() {
+// startDue starts a probe for every target that is due and returns how long
+// until the next one is.
+func (c *Checker) startDue(now time.Time) time.Duration {
 	c.mu.Lock()
-	targets := append([]Target(nil), c.targets...)
-	c.mu.Unlock()
-
-	var wg sync.WaitGroup
-	for _, t := range targets {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			c.probeOne(t)
-		}()
+	defer c.mu.Unlock()
+	wait := time.Hour // nothing to probe; SetTargets wakes Run
+	for _, t := range c.targets {
+		s := c.states[t.BackendID]
+		if s == nil {
+			continue
+		}
+		if !now.Before(s.next) {
+			s.next = now.Add(s.interval)
+			if !s.inflight {
+				s.inflight = true
+				go func() {
+					c.probeOne(t)
+					c.mu.Lock()
+					s.inflight = false
+					c.mu.Unlock()
+				}()
+			}
+		}
+		if d := s.next.Sub(now); d < wait {
+			wait = d
+		}
 	}
-	wg.Wait()
+	return wait
 }
 
 func (c *Checker) probeOne(t Target) {
-	ok := probe(t, c.Timeout)
+	timeout := c.Timeout
+	if t.Probe.Timeout > 0 {
+		timeout = t.Probe.Timeout
+	}
+	ok := probe(t, timeout)
 
 	c.mu.Lock()
 	s, exists := c.states[t.BackendID]
@@ -134,9 +193,12 @@ func (c *Checker) probeOne(t Target) {
 		s.consecutive = 0
 	} else {
 		s.consecutive++
-		threshold := c.FailThreshold
+		threshold, override := c.FailThreshold, t.Probe.FailThreshold
 		if ok {
-			threshold = c.SuccessThreshold
+			threshold, override = c.SuccessThreshold, t.Probe.SuccessThreshold
+		}
+		if override > 0 {
+			threshold = override
 		}
 		if s.consecutive >= threshold {
 			s.healthy = ok
@@ -164,6 +226,8 @@ func probe(t Target, timeout time.Duration) bool {
 		return httpProbe(t.Address, port, spec, timeout)
 	case config.ProbeHTTPS:
 		return httpsProbe(t.Address, port, spec, timeout)
+	case config.ProbeGRPC:
+		return grpcProbe(t.Address, port, spec.Service, timeout)
 	default:
 		return tcpProbe(t.Address, port, timeout)
 	}
@@ -234,6 +298,26 @@ func httpLikeProbe(client *http.Client, scheme, addr string, port uint16, spec c
 	// Drain a little so the server sees a clean exchange; the body is irrelevant.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	return resp.StatusCode >= lo && resp.StatusCode <= hi
+}
+
+// grpcProbe asks addr:port about service using the gRPC health checking
+// protocol, over cleartext HTTP/2, and passes only on SERVING. An unknown
+// service, a server without the health service, and a timeout all fail. Each
+// probe is a fresh connection and ignores proxy environment variables, like the
+// HTTP probes.
+func grpcProbe(addr string, port uint16, service string, timeout time.Duration) bool {
+	conn, err := grpc.NewClient("passthrough:///"+net.JoinHostPort(addr, fmt.Sprintf("%d", port)),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithNoProxy(),
+		grpc.WithUserAgent("rivora-healthcheck"))
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	resp, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{Service: service})
+	return err == nil && resp.GetStatus() == healthpb.HealthCheckResponse_SERVING
 }
 
 func tcpProbe(addr string, port uint16, timeout time.Duration) bool {

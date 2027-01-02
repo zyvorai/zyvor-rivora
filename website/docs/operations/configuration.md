@@ -50,7 +50,8 @@ vips: []                       # at least one
 | `failThreshold` | `2` | Consecutive failed probes before a backend is taken out of rotation. |
 | `successThreshold` | `2` | Consecutive successful probes before it is restored. |
 
-Timing is global. *What* is probed is per VIP (`vips[].healthCheck`, below). Read once at start-up.
+These are the node-wide defaults, read once at start-up. A VIP can override any of the four, and says *what*
+is probed, in `vips[].healthCheck` (below).
 
 ### `rateLimit` (node-wide)
 
@@ -113,13 +114,16 @@ vips:
 
 | Key | Meaning |
 | --- | --- |
-| `type` | `tcp` (default), `http`, or `https`. |
+| `type` | `tcp` (default), `http`, `https`, or `grpc`. |
 | `port` | Probe this port instead of the backend's service port. **Required for a range VIP**; the way to health-check a UDP VIP (which has no TCP port to connect to). |
 | `path` | HTTP/HTTPS only. Default `/`, must start with `/`. |
 | `host` | HTTP/HTTPS only. The `Host` header; default is the backend address. For `https` also used as TLS SNI. |
 | `expectStatus` | HTTP/HTTPS only. `"200"` or a range; default `200-399`. Redirects are not followed. |
+| `service` | gRPC only. The service name in the health request; default `""`, the server as a whole. |
+| `interval`, `timeout` | Override the node-wide timing for these backends. Durations such as `5s`, at least `100ms`. |
+| `failThreshold`, `successThreshold` | Override the node-wide thresholds. Unset or `0` inherits. |
 
-See [Health checks](runbook.md#health-checks-tcp-http-and-https).
+See [Health checks](runbook.md#health-checks-tcp-http-https-and-grpc).
 
 ## Validation rules
 

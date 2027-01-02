@@ -184,7 +184,14 @@ const (
 	// dial by backend address (often an IP), and health endpoints commonly use
 	// self-signed or mismatched certs. When Host is set it is also used as SNI.
 	ProbeHTTPS ProbeType = "https"
+	// ProbeGRPC calls the standard gRPC health checking protocol
+	// (grpc.health.v1.Health/Check) over cleartext HTTP/2 and passes only on
+	// SERVING.
+	ProbeGRPC ProbeType = "grpc"
 )
+
+// MinProbeInterval is the shortest per-VIP probe interval or timeout accepted.
+const MinProbeInterval = 100 * time.Millisecond
 
 // DefaultExpectStatus is what an HTTP probe accepts unless told otherwise: any
 // success or redirect. Redirects are not followed, only counted, so a backend
@@ -198,7 +205,7 @@ const DefaultExpectStatus = "200-399"
 // a backend must agree on its probe; Config.Validate rejects a conflict rather
 // than letting one silently win.
 type ProbeSpec struct {
-	Type ProbeType `yaml:"type,omitempty"` // tcp (default) | http | https
+	Type ProbeType `yaml:"type,omitempty"` // tcp (default) | http | https | grpc
 	// Port probes this port instead of the backend's service port. Health
 	// endpoints are often on their own port, and a UDP service has no TCP port to
 	// connect to at all. 0 means the service port.
@@ -207,6 +214,32 @@ type ProbeSpec struct {
 	Path         string `yaml:"path,omitempty"`         // default "/"; must start with "/"
 	Host         string `yaml:"host,omitempty"`         // Host header (and SNI for https); default is the backend address
 	ExpectStatus string `yaml:"expectStatus,omitempty"` // "200" or "200-299"; default 200-399
+	// Service is the name asked about in a grpc probe's health request; empty
+	// asks about the server as a whole. Type grpc only.
+	Service string `yaml:"service,omitempty"`
+	// Interval, Timeout, FailThreshold and SuccessThreshold override the
+	// node-wide healthCheck timing for these backends. 0 inherits it.
+	Interval         time.Duration `yaml:"interval,omitempty"`
+	Timeout          time.Duration `yaml:"timeout,omitempty"`
+	FailThreshold    int           `yaml:"failThreshold,omitempty"`
+	SuccessThreshold int           `yaml:"successThreshold,omitempty"`
+}
+
+// WithTiming fills the timing fields p leaves unset from the node-wide settings.
+func (p ProbeSpec) WithTiming(global HealthCheck) ProbeSpec {
+	if p.Interval == 0 {
+		p.Interval = global.Interval
+	}
+	if p.Timeout == 0 {
+		p.Timeout = global.Timeout
+	}
+	if p.FailThreshold == 0 {
+		p.FailThreshold = global.FailThreshold
+	}
+	if p.SuccessThreshold == 0 {
+		p.SuccessThreshold = global.SuccessThreshold
+	}
+	return p
 }
 
 // httpLike reports whether t uses path/host/expectStatus (plain or TLS).
@@ -259,7 +292,24 @@ func (p ProbeSpec) StatusRange() (lo, hi int, err error) {
 
 // Validate checks one probe spec in isolation.
 func (p ProbeSpec) Validate() error {
-	switch e := p.Effective(); e.Type {
+	if p.Interval != 0 && p.Interval < MinProbeInterval {
+		return fmt.Errorf("healthCheck: interval %s must be at least %s", p.Interval, MinProbeInterval)
+	}
+	if p.Timeout != 0 && p.Timeout < MinProbeInterval {
+		return fmt.Errorf("healthCheck: timeout %s must be at least %s", p.Timeout, MinProbeInterval)
+	}
+	if p.FailThreshold < 0 || p.SuccessThreshold < 0 {
+		return fmt.Errorf("healthCheck: failThreshold and successThreshold must not be negative")
+	}
+	e := p.Effective()
+	if e.Type != ProbeGRPC && p.Service != "" {
+		return fmt.Errorf("healthCheck: service only applies to type grpc")
+	}
+	switch e.Type {
+	case ProbeGRPC:
+		if p.Path != "" || p.Host != "" || p.ExpectStatus != "" {
+			return fmt.Errorf("healthCheck: path, host and expectStatus only apply to type http or https")
+		}
 	case ProbeTCP:
 		if p.Path != "" || p.Host != "" || p.ExpectStatus != "" {
 			return fmt.Errorf("healthCheck: path, host and expectStatus only apply to type http or https")
@@ -278,7 +328,7 @@ func (p ProbeSpec) Validate() error {
 			return fmt.Errorf("healthCheck: %w", err)
 		}
 	default:
-		return fmt.Errorf("healthCheck: type %q must be tcp, http or https", string(p.Type))
+		return fmt.Errorf("healthCheck: type %q must be tcp, http, https or grpc", string(p.Type))
 	}
 	return nil
 }
@@ -923,7 +973,7 @@ func (c Config) checkSharedBackendProbes() error {
 	first := map[string]use{}
 	for _, v := range c.VIPs {
 		vipName := fmt.Sprintf("%s:%d/%s", v.Address, v.Port, v.Protocol)
-		probe := v.HealthCheck.Effective()
+		probe := v.HealthCheck.Effective().WithTiming(c.HealthCheck)
 		for _, b := range v.Backends {
 			key := fmt.Sprintf("%s:%d", b.Address, b.Port)
 			prev, seen := first[key]

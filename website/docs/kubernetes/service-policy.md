@@ -40,9 +40,17 @@ that only sets `healthCheck` changes only that.
 ## What each setting does
 
 - **`healthCheck`** is the same probe a static config's `healthCheck` takes (see
-  [the runbook](../operations/runbook.md)): `tcp` (default), `http` or `https`, an optional
-  probe `port`, and for `http`/`https` a `path`, `host` and `expectStatus`. HTTPS
-  skips certificate verification; `host` is also TLS SNI.
+  [the runbook](../operations/runbook.md)): `tcp` (default), `http`, `https` or `grpc`, an optional
+  probe `port`, for `http`/`https` a `path`, `host` and `expectStatus`, and for `grpc` a `service`. HTTPS
+  skips certificate verification; `host` is also TLS SNI. `interval`, `timeout`, `failThreshold` and
+  `successThreshold` override `rivorad`'s `-health-*` flags for this Service:
+
+  ```yaml
+  healthCheck: {type: grpc, service: shop.Cart, interval: "1s", timeout: "500ms", failThreshold: 3}
+  ```
+
+  Helm never upgrades CRDs: `kubectl apply -f deploy/helm/rivora/crds/` before using these fields on an
+  existing install, and run a `rivorad` that includes them. The published `0.1.0` images predate them.
 - **`rateLimit`** caps how fast **one source address** may open new TCP
   connections (SYN packets) to this Service's VIPs. It **replaces** the node-wide
   `-rate-limit` for these VIPs, in either direction: a generous policy exempts a

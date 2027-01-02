@@ -59,7 +59,7 @@ type PolicyTargetRef struct {
 
 // HealthCheckPolicy mirrors config.ProbeSpec.
 type HealthCheckPolicy struct {
-	// Type is tcp (default), http, or https.
+	// Type is tcp (default), http, https or grpc.
 	Type string `json:"type,omitempty"`
 	// Port probes this port instead of the endpoint's service port. 0 means the
 	// service port.
@@ -69,6 +69,15 @@ type HealthCheckPolicy struct {
 	Path         string `json:"path,omitempty"`
 	Host         string `json:"host,omitempty"`
 	ExpectStatus string `json:"expectStatus,omitempty"`
+	// Service is the name asked about by a grpc probe; empty asks about the
+	// server as a whole.
+	Service string `json:"service,omitempty"`
+	// Interval and Timeout are durations such as "5s" or "500ms". They and the
+	// thresholds override rivorad's -health-* timing for this Service.
+	Interval         string `json:"interval,omitempty"`
+	Timeout          string `json:"timeout,omitempty"`
+	FailThreshold    int    `json:"failThreshold,omitempty"`
+	SuccessThreshold int    `json:"successThreshold,omitempty"`
 }
 
 // RateLimitPolicy is a per-source token bucket on new connections.

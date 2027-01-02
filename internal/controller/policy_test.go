@@ -50,7 +50,7 @@ func TestCompilePolicyRejectsBadInput(t *testing.T) {
 	}{
 		{"empty is valid", func(*v1alpha1.ServicePolicySpec) {}, ""},
 		{"wrong kind", func(s *v1alpha1.ServicePolicySpec) { s.TargetRef.Kind = "Gateway" }, "only Service"},
-		{"unknown probe type", func(s *v1alpha1.ServicePolicySpec) { s.HealthCheck = &v1alpha1.HealthCheckPolicy{Type: "grpc"} }, "tcp, http or https"},
+		{"unknown probe type", func(s *v1alpha1.ServicePolicySpec) { s.HealthCheck = &v1alpha1.HealthCheckPolicy{Type: "icmp"} }, "tcp, http, https or grpc"},
 		{"http path without slash", func(s *v1alpha1.ServicePolicySpec) {
 			s.HealthCheck = &v1alpha1.HealthCheckPolicy{Type: "http", Path: "healthz"}
 		}, "must start with /"},
