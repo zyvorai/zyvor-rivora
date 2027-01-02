@@ -22,6 +22,9 @@ Notable changes per release. How to move between releases:
   `spec.ipFamilies`, and replaces an address of a family the Service does not have. A `RequireDualStack`
   Service stays without a new address until both families are available. A Gateway and a Service with the
   same namespace and name no longer share an allocation.
+- L2 speaker: a node that lost the speaker Lease (API server unreachable for about 10s) never stood for
+  election again until `rivorad` restarted. Once every node had led, the Lease went stale and no node
+  answered ARP or NDP for the VIPs. It now rejoins.
 - BGP in Kubernetes: `bgp.routerId`, also the IPv4 next hop, is one value for the whole DaemonSet, so every node
   advertised the same next hop. Left empty it is now each node's own address (it was refused before). If you
   set it in a multi-node cluster, remove it.
