@@ -17,6 +17,11 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- `rivora-controller` gave a `LoadBalancer` Service one address whatever its IP families: `RequireDualStack`
+  got IPv4 only, and an IPv6 Service on a mixed pool could get IPv4. It now assigns one per family in
+  `spec.ipFamilies`, and replaces an address of a family the Service does not have. A `RequireDualStack`
+  Service stays without a new address until both families are available. A Gateway and a Service with the
+  same namespace and name no longer share an allocation.
 - L2 speaker: a node that lost the speaker Lease (API server unreachable for about 10s) never stood for
   election again until `rivorad` restarted. Once every node had led, the Lease went stale and no node
   answered ARP or NDP for the VIPs. It now rejoins.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -29,7 +30,7 @@ type Allocator struct {
 	mu        sync.Mutex
 	pools     map[string]PoolSpec // pool name -> spec
 	addrOwner map[string]string   // ip -> "namespace/name"
-	ownerAddr map[string]string   // "namespace/name" -> ip
+	ownerAddr map[string][]string // "namespace/name" -> its addresses, at most one per family when allocated
 	addrPool  map[string]string   // ip -> pool name (for reverse lookup / counts)
 }
 
@@ -37,7 +38,7 @@ func NewAllocator() *Allocator {
 	return &Allocator{
 		pools:     map[string]PoolSpec{},
 		addrOwner: map[string]string{},
-		ownerAddr: map[string]string{},
+		ownerAddr: map[string][]string{},
 		addrPool:  map[string]string{},
 	}
 }
@@ -63,27 +64,50 @@ func (a *Allocator) Reserve(ip, key string) error {
 	if owner, ok := a.addrOwner[ip]; ok && owner != key {
 		return fmt.Errorf("address %s already reserved by %s", ip, owner)
 	}
-	a.addrOwner[ip] = key
-	a.ownerAddr[key] = ip
+	a.commit(key, ip)
 	if pool := a.poolFor(ip); pool != "" {
 		a.addrPool[ip] = pool
 	}
 	return nil
 }
 
-// Allocate assigns an address to key, preferring pinnedIP if set (must
+// Family is the address family asked of AllocateFamily.
+type Family int
+
+const (
+	AnyFamily Family = 0
+	IPv4      Family = 4
+	IPv6      Family = 6
+)
+
+// Matches reports whether ip is of family f.
+func (f Family) Matches(ip string) bool {
+	return f == AnyFamily || (f == IPv6) == strings.Contains(ip, ":")
+}
+
+// Allocate is AllocateFamily for a caller that takes an address of either family.
+func (a *Allocator) Allocate(key, preferredPool, pinnedIP string) (string, error) {
+	return a.AllocateFamily(key, preferredPool, pinnedIP, AnyFamily)
+}
+
+// AllocateFamily assigns an address of the given family to key, preferring pinnedIP if set (must
 // fall within a known pool and be free), else the named pool, else the
 // first auto-assign pool with room. Idempotent: if key already has an
-// address, that address is returned unchanged.
-func (a *Allocator) Allocate(key, preferredPool, pinnedIP string) (string, error) {
+// address of that family, that address is returned unchanged.
+func (a *Allocator) AllocateFamily(key, preferredPool, pinnedIP string, family Family) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if existing, ok := a.ownerAddr[key]; ok {
-		return existing, nil
+	for _, existing := range a.ownerAddr[key] {
+		if family.Matches(existing) {
+			return existing, nil
+		}
 	}
 
 	if pinnedIP != "" {
+		if !family.Matches(pinnedIP) {
+			return "", fmt.Errorf("requested address %s is not IPv%d", pinnedIP, family)
+		}
 		if owner, taken := a.addrOwner[pinnedIP]; taken && owner != key {
 			return "", fmt.Errorf("requested address %s is already assigned to %s", pinnedIP, owner)
 		}
@@ -105,7 +129,7 @@ func (a *Allocator) Allocate(key, preferredPool, pinnedIP string) (string, error
 	for _, name := range pools {
 		spec := a.pools[name]
 		for _, ip := range spec.Addresses {
-			if _, taken := a.addrOwner[ip]; taken {
+			if _, taken := a.addrOwner[ip]; taken || !family.Matches(ip) {
 				continue
 			}
 			a.commit(key, ip)
@@ -113,6 +137,9 @@ func (a *Allocator) Allocate(key, preferredPool, pinnedIP string) (string, error
 			return ip, nil
 		}
 		for _, pfx := range spec.Prefixes {
+			if !family.Matches(pfx.Addr().String()) {
+				continue
+			}
 			ip, ok := a.allocFromPrefix(pfx)
 			if !ok {
 				continue
@@ -122,20 +149,39 @@ func (a *Allocator) Allocate(key, preferredPool, pinnedIP string) (string, error
 			return ip, nil
 		}
 	}
-	return "", fmt.Errorf("no free address in pool %q", firstNonEmpty(preferredPool, "auto-assign"))
+	what := "address"
+	if family != AnyFamily {
+		what = fmt.Sprintf("IPv%d address", family)
+	}
+	return "", fmt.Errorf("no free %s in pool %q", what, firstNonEmpty(preferredPool, "auto-assign"))
 }
 
-// Release frees whatever address key holds. A no-op if key has none.
+// Release frees every address key holds. A no-op if key has none.
 func (a *Allocator) Release(key string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	ip, ok := a.ownerAddr[key]
-	if !ok {
-		return
+	for _, ip := range a.ownerAddr[key] {
+		delete(a.addrOwner, ip)
+		delete(a.addrPool, ip)
 	}
 	delete(a.ownerAddr, key)
-	delete(a.addrOwner, ip)
-	delete(a.addrPool, ip)
+}
+
+// Retain frees the addresses key holds other than those in keep.
+func (a *Allocator) Retain(key string, keep []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ownerAddr[key] = slices.DeleteFunc(a.ownerAddr[key], func(ip string) bool {
+		if slices.Contains(keep, ip) {
+			return false
+		}
+		delete(a.addrOwner, ip)
+		delete(a.addrPool, ip)
+		return true
+	})
+	if len(a.ownerAddr[key]) == 0 {
+		delete(a.ownerAddr, key)
+	}
 }
 
 // PoolNames returns every pool name currently known to the allocator.
@@ -191,7 +237,9 @@ func (a *Allocator) Counts(pool string) (available, assigned int64) {
 
 func (a *Allocator) commit(key, ip string) {
 	a.addrOwner[ip] = key
-	a.ownerAddr[key] = ip
+	if !slices.Contains(a.ownerAddr[key], ip) {
+		a.ownerAddr[key] = append(a.ownerAddr[key], ip)
+	}
 }
 
 func (a *Allocator) poolFor(ip string) string {
