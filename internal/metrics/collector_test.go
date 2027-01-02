@@ -48,8 +48,8 @@ rivora_vip_backends{mode="nat",protocol="tcp",vip="10.0.0.1:80"} 2
 	wantHealthy := `
 # HELP rivora_backend_healthy Whether the active health checker currently considers a backend healthy (1) or not (0).
 # TYPE rivora_backend_healthy gauge
-rivora_backend_healthy{backend="10.0.1.1:8080",vip="10.0.0.1:80"} 1
-rivora_backend_healthy{backend="10.0.1.2:8080",vip="10.0.0.1:80"} 0
+rivora_backend_healthy{backend="10.0.1.1:8080",protocol="tcp",vip="10.0.0.1:80"} 1
+rivora_backend_healthy{backend="10.0.1.2:8080",protocol="tcp",vip="10.0.0.1:80"} 0
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(wantHealthy), "rivora_backend_healthy"); err != nil {
 		t.Errorf("rivora_backend_healthy: %v", err)
@@ -119,9 +119,9 @@ func TestBackendDrainingMetric(t *testing.T) {
 	want := `
 # HELP rivora_backend_draining Whether a backend is draining (1): it takes no new flows but established ones continue. Set by an operator drain or a terminating Kubernetes endpoint.
 # TYPE rivora_backend_draining gauge
-rivora_backend_draining{backend="10.0.1.1:8080",vip="10.0.0.1:80"} 0
-rivora_backend_draining{backend="10.0.1.2:8080",vip="10.0.0.1:80"} 1
-rivora_backend_draining{backend="10.0.1.3:8080",vip="10.0.0.1:80"} 0
+rivora_backend_draining{backend="10.0.1.1:8080",protocol="tcp",vip="10.0.0.1:80"} 0
+rivora_backend_draining{backend="10.0.1.2:8080",protocol="tcp",vip="10.0.0.1:80"} 1
+rivora_backend_draining{backend="10.0.1.3:8080",protocol="tcp",vip="10.0.0.1:80"} 0
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(want), "rivora_backend_draining"); err != nil {
 		t.Errorf("rivora_backend_draining: %v", err)
@@ -233,5 +233,22 @@ rivora_vip_unserved_packets_total{mode="nat",protocol="tcp",vip="10.0.0.2:443"} 
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(wantUnserved), "rivora_vip_unserved_packets_total"); err != nil {
 		t.Errorf("rivora_vip_unserved_packets_total: %v", err)
+	}
+}
+
+// A DNS Service is a TCP and a UDP VIP on one address and port with the same backends. Without a
+// protocol label their backend series collide and the whole scrape fails.
+func TestDataplaneCollectorTCPAndUDPOnOnePort(t *testing.T) {
+	var statuses []dataplane.Status
+	for _, proto := range []string{"tcp", "udp"} {
+		statuses = append(statuses, dataplane.Status{
+			VIPAddress: "10.0.0.1", VIPPort: 53, Protocol: proto, Mode: "nat",
+			Backends: []dataplane.BackendStatus{{Address: "10.0.1.1", Port: 53, Weight: 1, Healthy: true}},
+		})
+	}
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(NewDataplaneCollector(fakeSource{statuses: statuses}))
+	if _, err := reg.Gather(); err != nil {
+		t.Fatalf("gather: %v", err)
 	}
 }

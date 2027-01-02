@@ -15,6 +15,8 @@ Notable changes per release. How to move between releases:
 
 - UDP Services were health-checked with a TCP connect to their UDP port, which marked every backend without a
   TCP listener there as down.
+- `/metrics` failed to gather when a TCP and a UDP VIP shared an address, port and backend (a DNS Service).
+  The `rivora_backend_*` metrics now carry a `protocol` label.
 
 ### Added
 
