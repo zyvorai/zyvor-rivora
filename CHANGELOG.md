@@ -21,6 +21,12 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- A new connection could be sent to a backend that had left its VIP, or was draining, because the flow
+  remembered for its 5-tuple was followed after checking only the backend's health; a reused backend ID could
+  send it to another VIP's backend. A TCP SYN is now always placed afresh, and a remembered flow is kept only
+  while its backend is still one of the VIP's. So an established connection to a backend *removed* from a VIP
+  (not merely draining) is now moved, and reset, even if another VIP still uses that backend. One new pinned
+  map, `service_member_map`; no existing map changes shape.
 - A node held about 63 VIPs, not the documented 4096: the next one made start-up fail while `rivoractl
   validate` passed. Past 1024 VIPs `affinity_timeout_map` would also have failed. All 4096 now fit when each
   has at most 10 backends ([capacity](website/docs/operations/configuration.md#capacity)), and `validate`

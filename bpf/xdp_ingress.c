@@ -107,6 +107,20 @@ struct {
     __type(value, struct lb_stats);
 } stats_map SEC(".maps");
 
+/* Which backends each service has (see affinity_usable). */
+struct service_member {
+    __u32 service_id;
+    __u32 backend_id;
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 131072); /* bpfmaps.MaxServiceMembers */
+    __uint(map_flags, BPF_F_NO_PREALLOC);
+    __type(key, struct service_member);
+    __type(value, __u8);
+} service_member_map SEC(".maps");
+
 /* Per-service drop/bypass counters, indexed by service_id. PERCPU so bumping
  * needs no atomics; userspace sums across CPUs. A new map (not a change to
  * stats_map), so an already-pinned deployment simply gains it on upgrade. */
@@ -319,6 +333,22 @@ static __always_inline int rate_limit_exceeded_v6(__u32 sid, const __u8 saddr[16
     int exceeded = rl_take(cfg, bpf_map_lookup_elem(&rl_buckets_map6, &key), &updated, now);
     bpf_map_update_elem(&rl_buckets_map6, &key, &updated, BPF_ANY);
     return exceeded;
+}
+
+/* Whether a flow remembered in connection_affinity_map may stay on backend_id: it must not be
+ * down, and it must still be one of this service's backends. Health alone is not enough: a backend
+ * taken out of this service can be healthy because another service uses it, and a freed backend_id
+ * can be handed to another service's backend. A draining backend is still a member, so the flows it
+ * already has keep flowing. */
+static __always_inline int affinity_usable(const struct service_config *cfg, __u32 service_id, __u32 backend_id)
+{
+    __u8 *healthy = bpf_map_lookup_elem(&backend_health_map, &backend_id);
+    if (!healthy || !*healthy)
+        return 0;
+    if (!(cfg->flags & RIVORA_SVC_MEMBERS))
+        return 1;
+    struct service_member m = {.service_id = service_id, .backend_id = backend_id};
+    return bpf_map_lookup_elem(&service_member_map, &m) != NULL;
 }
 
 /* Bounded probe for a healthy backend starting at the Maglev-selected slot.
@@ -1119,8 +1149,7 @@ static __always_inline int handle_v4_icmp(struct xdp_md *ctx, void *data, void *
     if (!bid)
         return XDP_PASS;
     __u32 backend_id = *bid;
-    __u8 *healthy = bpf_map_lookup_elem(&backend_health_map, &backend_id);
-    if (!healthy || !*healthy)
+    if (!affinity_usable(cfg, *sid, backend_id))
         return XDP_PASS;
     struct backend_info *be = bpf_map_lookup_elem(&backend_map, &backend_id);
     if (!be)
@@ -1253,14 +1282,14 @@ static __always_inline int handle_ipv4(struct xdp_md *ctx, void *data, void *dat
     };
 
     __u32 backend_id;
-    __u32 *affinity = bpf_map_lookup_elem(&connection_affinity_map, &ck);
+    /* A TCP SYN opens a new connection, whatever an earlier one on this 5-tuple used, so it picks
+     * afresh (and overwrites the entry below). UDP has no such mark: a flow keeps its backend while
+     * that backend is still this service's and not down. */
+    __u32 *affinity = is_first_syn ? NULL : bpf_map_lookup_elem(&connection_affinity_map, &ck);
     __u8 use_affinity = 0;
-    if (affinity) {
-        __u8 *healthy = bpf_map_lookup_elem(&backend_health_map, affinity);
-        if (healthy && *healthy) {
-            backend_id = *affinity;
-            use_affinity = 1;
-        }
+    if (affinity && affinity_usable(cfg, sid, *affinity)) {
+        backend_id = *affinity;
+        use_affinity = 1;
     }
 
     if (!use_affinity) {
@@ -1429,8 +1458,7 @@ static __always_inline int handle_v6_icmp(struct xdp_md *ctx, void *data, void *
     if (!bid)
         return XDP_PASS;
     __u32 backend_id = *bid;
-    __u8 *healthy = bpf_map_lookup_elem(&backend_health_map, &backend_id);
-    if (!healthy || !*healthy)
+    if (!affinity_usable(cfg, *sid, backend_id))
         return XDP_PASS;
     struct backend_info6 *be = bpf_map_lookup_elem(&backend_map6, &backend_id);
     if (!be)
@@ -1591,14 +1619,14 @@ static __always_inline int handle_ipv6(struct xdp_md *ctx, void *data, void *dat
     __builtin_memcpy(ck.daddr, &iph->daddr, 16);
 
     __u32 backend_id;
-    __u32 *affinity = bpf_map_lookup_elem(&connection_affinity_map6, &ck);
+    /* A TCP SYN opens a new connection, whatever an earlier one on this 5-tuple used, so it picks
+     * afresh (and overwrites the entry below). UDP has no such mark: a flow keeps its backend while
+     * that backend is still this service's and not down. */
+    __u32 *affinity = is_first_syn ? NULL : bpf_map_lookup_elem(&connection_affinity_map6, &ck);
     __u8 use_affinity = 0;
-    if (affinity) {
-        __u8 *healthy = bpf_map_lookup_elem(&backend_health_map, affinity);
-        if (healthy && *healthy) {
-            backend_id = *affinity;
-            use_affinity = 1;
-        }
+    if (affinity && affinity_usable(cfg, sid, *affinity)) {
+        backend_id = *affinity;
+        use_affinity = 1;
     }
 
     if (!use_affinity) {

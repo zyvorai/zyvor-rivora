@@ -132,6 +132,10 @@ _Static_assert(sizeof(struct service_config) == 16, "service_config ABI");
  * done by netfilter masquerade (see rivora_tc_snat_mark in tc_nat.c); this bit only marks which
  * services want it. */
 #define RIVORA_SVC_SNAT 0x2
+/* The service's backends are listed in service_member_map, so a remembered flow is only followed
+ * to one of them. A service_config written by an older version lacks the bit (its members are not
+ * listed yet), and then only the backend's health is checked, until userspace rewrites it. */
+#define RIVORA_SVC_MEMBERS 0x4
 
 /* nat_reverse_val.flags, and the skb mark bit rivora_tc_snat_mark sets for netfilter to match.
  * The mark must equal snat.Mark on the Go side. */
