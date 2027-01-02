@@ -57,17 +57,20 @@ spec:
                     - rule: >-
                         (has(self.type) && (self.type == 'http' || self.type == 'https')) ||
                         ((!has(self.path) || self.path == '') &&
-                        (!has(self.host) || self.host == '') &&
                         (!has(self.expectStatus) || self.expectStatus == ''))
-                      message: path, host and expectStatus only apply to type http or https
+                      message: path and expectStatus only apply to type http or https
                     - rule: >-
-                        (has(self.type) && self.type == 'grpc') ||
+                        (has(self.type) && (self.type == 'http' || self.type == 'https' || self.type == 'grpcs')) ||
+                        !has(self.host) || self.host == ''
+                      message: host only applies to type http, https or grpcs
+                    - rule: >-
+                        (has(self.type) && (self.type == 'grpc' || self.type == 'grpcs')) ||
                         !has(self.service) || self.service == ''
-                      message: service only applies to type grpc
+                      message: service only applies to type grpc or grpcs
                   properties:
                     type:
                       type: string
-                      enum: [tcp, http, https, grpc]
+                      enum: [tcp, http, https, grpc, grpcs]
                       default: tcp
                     port:
                       type: integer
@@ -82,8 +85,9 @@ spec:
                       type: string
                       pattern: '^[^ /\t\r\n]*$'
                       description: >-
-                        HTTP/HTTPS only. Host header (default is the endpoint address).
-                        For https also used as TLS SNI; certificate verification is skipped.
+                        http, https and grpcs only. Host header, or :authority for grpcs
+                        (default is the endpoint address). For https and grpcs also used as
+                        TLS SNI; certificate verification is skipped.
                     expectStatus:
                       type: string
                       pattern: '^([\s\v\p{Z}\x{85}]*\+?0*[1-5][0-9]{2}[\s\v\p{Z}\x{85}]*(-[\s\v\p{Z}\x{85}]*\+?0*[1-5][0-9]{2}[\s\v\p{Z}\x{85}]*)?)?$'
@@ -95,7 +99,7 @@ spec:
                       description: HTTP/HTTPS only. "200" or "200-299" (default "200-399").
                     service:
                       type: string
-                      description: gRPC only. Service name in the health request (default "", the whole server).
+                      description: grpc and grpcs only. Service name in the health request (default "", the whole server).
                     interval:
                       type: string
                       pattern: '^(\+?(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?$'

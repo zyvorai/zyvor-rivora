@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 // Package healthcheck runs active probes against backends (a TCP connect, an
-// HTTP/HTTPS GET whose status is checked, or a gRPC health check) and reports up/down transitions once
+// HTTP/HTTPS GET whose status is checked, or a gRPC health check, cleartext or over TLS) and reports up/down transitions once
 // consecutive fail/success thresholds are crossed, so a single dropped probe
 // doesn't flap a backend out of rotation.
 package healthcheck
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
@@ -228,6 +229,8 @@ func probe(t Target, timeout time.Duration) bool {
 		return httpsProbe(t.Address, port, spec, timeout)
 	case config.ProbeGRPC:
 		return grpcProbe(t.Address, port, spec.Service, timeout)
+	case config.ProbeGRPCS:
+		return grpcsProbe(t.Address, port, spec, timeout)
 	default:
 		return tcpProbe(t.Address, port, timeout)
 	}
@@ -306,10 +309,26 @@ func httpLikeProbe(client *http.Client, scheme, addr string, port uint16, spec c
 // probe is a fresh connection and ignores proxy environment variables, like the
 // HTTP probes.
 func grpcProbe(addr string, port uint16, service string, timeout time.Duration) bool {
+	return grpcCheck(addr, port, service, timeout, grpc.WithTransportCredentials(insecure.NewCredentials()))
+}
+
+// grpcsProbe is grpcProbe over TLS. Certificate verification is skipped, for the
+// reasons given at httpsProbe; spec.Host, when set, is the SNI and :authority.
+func grpcsProbe(addr string, port uint16, spec config.ProbeSpec, timeout time.Duration) bool {
+	opts := []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		InsecureSkipVerify: true, //nolint:gosec // health probes dial by IP; certs rarely match
+		MinVersion:         tls.VersionTLS12,
+		ServerName:         spec.Host,
+	}))}
+	if spec.Host != "" {
+		opts = append(opts, grpc.WithAuthority(spec.Host))
+	}
+	return grpcCheck(addr, port, spec.Service, timeout, opts...)
+}
+
+func grpcCheck(addr string, port uint16, service string, timeout time.Duration, opts ...grpc.DialOption) bool {
 	conn, err := grpc.NewClient("passthrough:///"+net.JoinHostPort(addr, fmt.Sprintf("%d", port)),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithNoProxy(),
-		grpc.WithUserAgent("rivora-healthcheck"))
+		append(opts, grpc.WithNoProxy(), grpc.WithUserAgent("rivora-healthcheck"))...)
 	if err != nil {
 		return false
 	}

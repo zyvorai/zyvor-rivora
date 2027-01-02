@@ -359,7 +359,9 @@ vips:
 - **`type: grpc`** calls the standard gRPC health checking protocol
   (`grpc.health.v1.Health/Check`) and passes only on `SERVING`. Set `service` to ask about one service; the
   default asks about the server. An unknown service, a server without the health service and a timeout all
-  fail. It speaks cleartext HTTP/2 only: a server that requires TLS fails the probe.
+  fail. `grpc` speaks cleartext HTTP/2; for a server that requires TLS use `type: grpcs`, which is the same
+  check over TLS. As with `https`, the certificate is not verified, and `host` sets the SNI (and
+  `:authority`). Client certificates are not supported.
 
   ```yaml
   healthCheck: {type: grpc, service: shop.Cart, interval: 1s, failThreshold: 3}
@@ -381,7 +383,7 @@ vips:
 - **Kubernetes:** a Service's probe comes from its [`ServicePolicy`](../kubernetes/service-policy.md)
   (`spec.healthCheck`, the same fields as above). A Service without one, and every VIP a Gateway
   produces, uses the TCP connect.
-- **Not covered yet:** gRPC, UDP probes, and per-backend / per-VIP probe timing.
+- **Not covered yet:** UDP probes and client certificates (mTLS).
 
 To see it working, `rivora_backend_healthy` drops to `0` for a backend whose
 health endpoint fails while a plain TCP connect to its service port still
