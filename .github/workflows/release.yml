@@ -1,9 +1,9 @@
-# Publishes rivorad/rivora-controller images to GHCR on every version tag —
-# the gap the top-level README's roadmap calls out ("Still ahead:
-# publishing the container images the Helm chart's image.rivorad/
-# image.controller values reference"). Chart.yaml's image.*.tag defaults to
-# .Chart.AppVersion; override with --set image.rivorad.tag=<tag> to pin to
-# one of these releases explicitly.
+# Publishes, on every version tag: linux/amd64 + linux/arm64 rivorad and
+# rivora-controller images, the Helm chart as an OCI artifact
+# (oci://ghcr.io/<owner>/charts/rivora), and the rivora CLI. Each architecture is
+# built and smoke-tested on a runner of its own kind; the version tags are only
+# created once all of them pass. release-dryrun.yml runs the same builds on pull
+# requests without publishing.
 name: Release images
 on:
   push:
@@ -16,30 +16,30 @@ on:
 permissions:
   contents: read
 jobs:
-  build-push-sign:
-    runs-on: ubuntu-latest
-    permissions:
-      # write, not read: anchore/sbom-action auto-attaches the SBOM to the
-      # matching GitHub Release when the current tag has one (created by
-      # publish-cli-release) — found the hard way on the first real
-      # release, where `contents: read` here made that attach step 403.
-      contents: write
-      packages: write
-      id-token: write # cosign keyless (OIDC) signing
+  build:
     strategy:
       matrix:
+        image: [rivora-rivorad, rivora-controller]
+        arch: [amd64, arm64]
         include:
           - image: rivora-rivorad
             dockerfile: Dockerfile.rivorad
           - image: rivora-controller
             dockerfile: Dockerfile.rivora-controller
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
     steps:
     - uses: actions/checkout@v7
     - name: Resolve tag
       id: tag
       run: |
         value="${{ inputs.tag || github.ref_name }}"
-        echo "value=${value}" >> "$GITHUB_OUTPUT"
         # Chart.yaml's appVersion (and so the chart's default image.*.tag)
         # has no leading "v" — Helm's own convention — but the git tag
         # triggering this workflow does (v*.*.* to match GitHub's own
@@ -57,36 +57,134 @@ jobs:
       id: meta
       with:
         images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
-        tags: |
-          type=raw,value=${{ steps.tag.outputs.bare }}
-          type=raw,value=latest
+    # By digest only: nothing is tagged until the publish job.
     - uses: docker/build-push-action@v7
       id: build
       with:
         context: .
         file: ${{ matrix.dockerfile }}
-        push: true
-        tags: ${{ steps.meta.outputs.tags }}
+        platforms: linux/${{ matrix.arch }}
+        outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
         labels: ${{ steps.meta.outputs.labels }}
         build-args: VERSION=${{ steps.tag.outputs.bare }}
     - name: Smoke test (binary starts, -version prints the release version without touching BPF)
       run: |
-        out=$(docker run --rm "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}" -version)
+        image="ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+        out=$(docker run --rm "$image" -version)
         echo "$out"
         echo "$out" | grep -q "${{ steps.tag.outputs.bare }}"
+    - name: Smoke test (the kernel accepts the BPF objects)
+      if: matrix.image == 'rivora-rivorad'
+      run: bash scripts/selftest-image.sh "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+    - name: Record the digest
+      run: |
+        mkdir -p digests
+        digest="${{ steps.build.outputs.digest }}"
+        touch "digests/${digest#sha256:}"
+    - uses: actions/upload-artifact@v7
+      with:
+        name: digest-${{ matrix.image }}-${{ matrix.arch }}
+        path: digests/*
+        if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      # write, not read: anchore/sbom-action auto-attaches the SBOM to the
+      # matching GitHub Release when the current tag has one (created by
+      # publish-cli-release) — found the hard way on the first real
+      # release, where `contents: read` here made that attach step 403.
+      contents: write
+      packages: write
+      id-token: write # cosign keyless (OIDC) signing
+    strategy:
+      matrix:
+        image: [rivora-rivorad, rivora-controller]
+    steps:
+    - uses: actions/checkout@v7
+    - name: Resolve tag
+      id: tag
+      run: |
+        value="${{ inputs.tag || github.ref_name }}"
+        echo "bare=${value#v}" >> "$GITHUB_OUTPUT"
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: digest-${{ matrix.image }}-*
+        path: digests
+        merge-multiple: true
+    - uses: docker/setup-buildx-action@v4
+    - uses: docker/login-action@v4
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    - name: Tag the multi-arch image
+      id: index
+      working-directory: digests
+      run: |
+        repo="ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}"
+        bare="${{ steps.tag.outputs.bare }}"
+        refs=()
+        for d in *; do refs+=("${repo}@sha256:${d}"); done
+        [ "${#refs[@]}" -eq 2 ]
+        docker buildx imagetools create -t "${repo}:${bare}" -t "${repo}:latest" "${refs[@]}"
+        echo "digest=$(docker buildx imagetools inspect "${repo}:${bare}" --format '{{json .Manifest}}' | jq -r .digest)" >> "$GITHUB_OUTPUT"
+        raw=$(docker buildx imagetools inspect --raw "${repo}:${bare}")
+        for arch in amd64 arm64; do
+          d=$(jq -er --arg a "$arch" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a) | .digest' <<<"$raw")
+          echo "${arch}=${d}" >> "$GITHUB_OUTPUT"
+        done
     - uses: anchore/sbom-action@v0
       with:
-        image: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}
-        artifact-name: ${{ matrix.image }}-sbom.spdx.json
-        output-file: ${{ matrix.image }}-sbom.spdx.json
+        image: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}@${{ steps.index.outputs.amd64 }}
+        artifact-name: ${{ matrix.image }}-linux-amd64-sbom.spdx.json
+        output-file: ${{ matrix.image }}-linux-amd64-sbom.spdx.json
+    - uses: anchore/sbom-action@v0
+      with:
+        image: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}@${{ steps.index.outputs.arm64 }}
+        artifact-name: ${{ matrix.image }}-linux-arm64-sbom.spdx.json
+        output-file: ${{ matrix.image }}-linux-arm64-sbom.spdx.json
     - uses: sigstore/cosign-installer@v3
-    - name: Sign image and attach SBOM attestation (keyless)
+    - name: Sign images and attach SBOM attestations (keyless)
       run: |
-        cosign sign --yes "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
-        cosign attest --yes \
-          --predicate "${{ matrix.image }}-sbom.spdx.json" \
-          --type spdxjson \
-          "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+        repo="ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}"
+        # --recursive signs the multi-arch index and each platform image.
+        cosign sign --yes --recursive "${repo}@${{ steps.index.outputs.digest }}"
+        cosign attest --yes --type spdxjson \
+          --predicate "${{ matrix.image }}-linux-amd64-sbom.spdx.json" "${repo}@${{ steps.index.outputs.amd64 }}"
+        cosign attest --yes --type spdxjson \
+          --predicate "${{ matrix.image }}-linux-arm64-sbom.spdx.json" "${repo}@${{ steps.index.outputs.arm64 }}"
+
+  # The chart, versioned like the release, defaulting to the images published above.
+  chart:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # cosign keyless (OIDC) signing
+    steps:
+    - uses: actions/checkout@v7
+    - uses: azure/setup-helm@v5
+    - uses: docker/login-action@v4 # for cosign
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    - uses: sigstore/cosign-installer@v3
+    - name: Package, push and sign
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        value="${{ inputs.tag || github.ref_name }}"
+        bare="${value#v}"
+        echo "$GH_TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+        helm package deploy/helm/rivora --version "$bare" --app-version "$bare" -d dist
+        helm push "dist/rivora-${bare}.tgz" "oci://ghcr.io/${{ github.repository_owner }}/charts" 2>&1 | tee push.log
+        digest=$(awk '/^Digest:/ {print $2}' push.log)
+        [ -n "$digest" ]
+        cosign sign --yes "ghcr.io/${{ github.repository_owner }}/charts/rivora@${digest}"
 
   # Cross-compiled `rivora` cluster CLI binaries (see cmd/rivora, internal/
   # installer) — a curl-installable alternative to `helm install` for
@@ -115,6 +213,9 @@ jobs:
         CGO_ENABLED: "0"
       run: |
         make sync-chart
+        # The embedded chart must ask for this release's images, whatever Chart.yaml says.
+        value="${{ steps.tag.outputs.value }}"
+        bash scripts/stamp-chart-version.sh internal/installer/chartdata/rivora/Chart.yaml "${value#v}"
         mkdir -p "dist/rivora_${{ steps.tag.outputs.value }}_${{ matrix.goos }}_${{ matrix.goarch }}"
         go build -ldflags "-X main.version=${{ steps.tag.outputs.value }}" \
           -o "dist/rivora_${{ steps.tag.outputs.value }}_${{ matrix.goos }}_${{ matrix.goarch }}/rivora" \
