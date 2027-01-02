@@ -70,7 +70,8 @@ type DataplaneCollector struct {
 func NewDataplaneCollector(src StatusSource) *DataplaneCollector {
 	const ns = "rivora"
 	vipLabels := []string{"vip", "protocol", "mode"}
-	backendLabels := []string{"vip", "backend"}
+	// protocol keeps apart a TCP and a UDP VIP on one address and port (a DNS Service).
+	backendLabels := []string{"vip", "backend", "protocol"}
 	c := &DataplaneCollector{
 		src: src,
 		now: time.Now,
@@ -222,15 +223,15 @@ func (c *DataplaneCollector) Collect(ch chan<- prometheus.Metric) {
 			if b.Healthy {
 				healthy = 1.0
 			}
-			ch <- prometheus.MustNewConstMetric(c.backendPackets, prometheus.CounterValue, float64(b.Packets), vip, backend)
-			ch <- prometheus.MustNewConstMetric(c.backendBytes, prometheus.CounterValue, float64(b.Bytes), vip, backend)
-			ch <- prometheus.MustNewConstMetric(c.backendHealthy, prometheus.GaugeValue, healthy, vip, backend)
-			ch <- prometheus.MustNewConstMetric(c.backendWeight, prometheus.GaugeValue, float64(b.Weight), vip, backend)
+			ch <- prometheus.MustNewConstMetric(c.backendPackets, prometheus.CounterValue, float64(b.Packets), vip, backend, st.Protocol)
+			ch <- prometheus.MustNewConstMetric(c.backendBytes, prometheus.CounterValue, float64(b.Bytes), vip, backend, st.Protocol)
+			ch <- prometheus.MustNewConstMetric(c.backendHealthy, prometheus.GaugeValue, healthy, vip, backend, st.Protocol)
+			ch <- prometheus.MustNewConstMetric(c.backendWeight, prometheus.GaugeValue, float64(b.Weight), vip, backend, st.Protocol)
 			draining := 0.0
 			if b.State == "draining" {
 				draining = 1.0
 			}
-			ch <- prometheus.MustNewConstMetric(c.backendDraining, prometheus.GaugeValue, draining, vip, backend)
+			ch <- prometheus.MustNewConstMetric(c.backendDraining, prometheus.GaugeValue, draining, vip, backend, st.Protocol)
 		}
 	}
 

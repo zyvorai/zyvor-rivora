@@ -28,11 +28,11 @@ and `mode`. **Backend metrics** carry `vip` and `backend` (`address:port`).
 | `rivora_vip_dropped_packets_total` | counter | vip, protocol, mode, `reason` | Packets dropped for the VIP: `rate_limited` (a SYN over the per-source limit) or `no_healthy_backend`. |
 | `rivora_vip_unserved_packets_total` | counter | vip, protocol, mode | Packets that matched the VIP but could not be served, so passed to the kernel stack. **Not a drop; should always be 0.** |
 | `rivora_dropped_packets_total` | counter | | Node-wide drops. Equals the sum of every VIP's `dropped_packets_total`. |
-| `rivora_backend_packets_total` | counter | vip, backend | Packets forwarded to the backend. |
-| `rivora_backend_bytes_total` | counter | vip, backend | Bytes forwarded to the backend. |
-| `rivora_backend_healthy` | gauge | vip, backend | 1 when the active health checker considers it healthy. |
-| `rivora_backend_draining` | gauge | vip, backend | 1 while it takes no new flows: an operator drain or a terminating Kubernetes endpoint. |
-| `rivora_backend_weight` | gauge | vip, backend | Its Maglev weight. |
+| `rivora_backend_packets_total` | counter | vip, backend, protocol | Packets forwarded to the backend. |
+| `rivora_backend_bytes_total` | counter | vip, backend, protocol | Bytes forwarded to the backend. |
+| `rivora_backend_healthy` | gauge | vip, backend, protocol | 1 when the active health checker considers it healthy. |
+| `rivora_backend_draining` | gauge | vip, backend, protocol | 1 while it takes no new flows: an operator drain or a terminating Kubernetes endpoint. |
+| `rivora_backend_weight` | gauge | vip, backend, protocol | Its Maglev weight. |
 | `rivora_dataplane_scrape_errors_total` | gauge | | 1 when the last scrape could not read the BPF maps, else 0 (despite the name). |
 
 ### Flow tables
