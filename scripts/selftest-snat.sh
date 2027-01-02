@@ -224,6 +224,18 @@ elif mode == "collide":
         print("ok" if wa[1] != wb[1] and wa[0] == wb[0] else "same", wa, wb)
     except OSError as e:
         print("error", e)
+elif mode == "twovips":
+    # One client address and source port, two VIP ports sharing a backend, at the same time.
+    try:
+        src = ("::" if ":" in vip else "10.89.1.2", 45124)
+        if ":" in vip: src = ("fd00:89:1::2", 45124)
+        a, wa = tcp(vip, port, src)
+        b, wb = tcp(vip, int(sys.argv[4]), src)
+        for s in (a, b, a, b):
+            s.sendall(b"hi"); line(s)
+        print("ok" if wa[1] != wb[1] else "same", wa, wb)
+    except OSError as e:
+        print("error", e)
 elif mode == "hold":
     # Keep one connection open; on each line read from the trigger file, use it again.
     import time
@@ -249,6 +261,9 @@ write_config() { # write_config <sourceNAT: true|false>
                 be=10.89.0.11; [[ "$vip" == *:* ]] && be=fd00:89::11
                 echo "  - {address: '$vip', port: ${VIP_PORT}, protocol: ${proto}, mode: nat, sourceNAT: $1, backends: [{address: '$be', port: ${BE_PORT}}]}"
             done
+            # The same backend as the first VIP, on another port: for source-port clashes.
+            echo "  - {address: ${NAT4}, port: 8081, protocol: ${proto}, mode: nat, sourceNAT: $1, backends: [{address: 10.89.0.11, port: ${BE_PORT}}]}"
+            echo "  - {address: '${NAT6}', port: 8081, protocol: ${proto}, mode: nat, sourceNAT: $1, backends: [{address: 'fd00:89::11', port: ${BE_PORT}}]}"
             echo "  - {address: ${PLAIN4}, port: ${VIP_PORT}, protocol: ${proto}, mode: nat, backends: [{address: 10.89.0.11, port: ${BE_PORT}}]}"
         done
     } >"$CONFIG"
@@ -305,6 +320,11 @@ expect "IPv6 fragmented UDP, both directions" 5 fd00:89::1 udp "$NAT6" "$VIP_POR
 expect "the VIP without sourceNAT is unchanged (still unreachable from here)" 0 - tcp "$PLAIN4" "$VIP_PORT" 3 0
 out="$(client collide "$NAT4" "$VIP_PORT")"
 [[ "$out" == ok* ]] && pass "two clients using the same source port get distinct ports at the backend" || fail "source port collision: $out"
+
+for vip in "$NAT4" "$NAT6"; do
+    out="$(client twovips "$vip" "$VIP_PORT" 8081)"
+    [[ "$out" == ok* ]] && pass "one source port to two VIPs sharing a backend: both connections work ($vip)" || fail "shared backend, $vip: $out"
+done
 
 section "Path-MTU errors reach the backend through the translation"
 in_ns "$NS_RT" ip link set sn-rc mtu 1400

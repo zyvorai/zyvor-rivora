@@ -311,3 +311,75 @@ func TestResolvedRefsReportsTheMostSeriousFailure(t *testing.T) {
 		cancel()
 	}
 }
+
+// A condition that has been written must follow later changes, for routes and for listeners.
+func TestStatusConditionsAreUpdated(t *testing.T) {
+	dyn := newDynamicClient()
+	createObj(t, dyn, gwapi.GatewayClassResource, gatewayClassObj("rivora", gwapi.ControllerName))
+	createObj(t, dyn, gwapi.GatewayResource, gatewayObj("ns", "gw", "rivora", []string{"10.0.0.100"}, listener("tcp", "TCP", 80)))
+	createObj(t, dyn, gwapi.TCPRouteResource, tcpRouteObj("ns", "route", "gw", backendRef("ghost", 1)))
+	r, cancel := startStatus(t, dyn, svcObj("ns", "svc", 8080))
+	defer cancel()
+	ctx := context.Background()
+
+	// reconcile reads the informer caches, so wait for them to catch up with a change.
+	eventually := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if err := r.reconcile(ctx, "ns/gw"); err != nil {
+				t.Fatal(err)
+			}
+			if ok() {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatalf("status never showed %s", what)
+			}
+		}
+	}
+	routeResolved := func(want metav1.ConditionStatus) func() bool {
+		return func() bool {
+			c := condOf(ownParent(t, routeStatus(t, dyn, "ns", "route")).Conditions, gwapi.ConditionResolvedRefs)
+			return c != nil && c.Status == want
+		}
+	}
+	eventually("ResolvedRefs False", routeResolved(metav1.ConditionFalse))
+
+	// The route is corrected.
+	cur, err := dyn.Resource(gwapi.TCPRouteResource).Namespace("ns").Get(ctx, "route", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur.Object["spec"] = tcpRouteObj("ns", "route", "gw", backendRef("svc", 8080)).Object["spec"]
+	if _, err := dyn.Resource(gwapi.TCPRouteResource).Namespace("ns").Update(ctx, cur, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	eventually("ResolvedRefs True", routeResolved(metav1.ConditionTrue))
+
+	// The listener is changed to a protocol that is not served.
+	gw, err := dyn.Resource(gwapi.GatewayResource).Namespace("ns").Get(ctx, "gw", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unstructured.SetNestedSlice(gw.Object, []interface{}{listener("tcp", "HTTP", 80)}, "spec", "listeners"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dyn.Resource(gwapi.GatewayResource).Namespace("ns").Update(ctx, gw, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	eventually("the listener's Accepted False", func() bool {
+		u, err := dyn.Resource(gwapi.GatewayResource).Namespace("ns").Get(ctx, "gw", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var g gwapi.Gateway
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.UnstructuredContent(), &g); err != nil {
+			t.Fatal(err)
+		}
+		if len(g.Status.Listeners) != 1 {
+			return false
+		}
+		c := condOf(g.Status.Listeners[0].Conditions, gwapi.ConditionAccepted)
+		return c != nil && c.Status == metav1.ConditionFalse
+	})
+}

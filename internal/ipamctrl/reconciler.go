@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -276,13 +277,11 @@ func (r *Reconciler) rebuildFromExistingServices(ctx context.Context) error {
 		if !r.managed(svc) {
 			continue
 		}
-		ip := ingressIPv4(svc)
-		if ip == "" {
-			continue
-		}
 		key := cacheKey(svc)
-		if err := r.allocator.Reserve(ip, key); err != nil {
-			r.logger.Warn("reserve existing allocation", "service", key, "address", ip, "err", err)
+		for _, ip := range ingressAddresses(svc) {
+			if err := r.allocator.Reserve(ip, key); err != nil {
+				r.logger.Warn("reserve existing allocation", "service", key, "address", ip, "err", err)
+			}
 		}
 	}
 	return nil
@@ -344,15 +343,58 @@ func (r *Reconciler) reconcileService(ctx context.Context, key string) error {
 		return r.patchFinalizers(ctx, svc, append(append([]string{}, svc.Finalizers...), Finalizer))
 	}
 
-	ip, err := r.allocator.Allocate(key, svc.Annotations[poolAnnotation], svc.Spec.LoadBalancerIP)
+	ips, err := r.allocateService(key, svc)
 	if err != nil {
 		return fmt.Errorf("allocate address: %w", err)
 	}
 	r.refreshPoolStatuses(ctx)
-	if ingressIPv4(svc) == ip {
+	if slices.Equal(ingressAddresses(svc), ips) {
 		return nil
 	}
-	return r.patchIngress(ctx, svc, ip)
+	return r.patchIngress(ctx, svc, ips)
+}
+
+// allocateService returns the Service's addresses, one for each family it asks for and in the
+// order it asks (spec.ipFamilies). With PreferDualStack the second family is taken only if a
+// pool has it; RequireDualStack is not given half. Addresses of a family the Service does not
+// have are released.
+func (r *Reconciler) allocateService(key string, svc *corev1.Service) ([]string, error) {
+	families := []ipam.Family{}
+	for _, f := range svc.Spec.IPFamilies {
+		switch f {
+		case corev1.IPv4Protocol:
+			families = append(families, ipam.IPv4)
+		case corev1.IPv6Protocol:
+			families = append(families, ipam.IPv6)
+		}
+	}
+	if len(families) == 0 {
+		families = []ipam.Family{ipam.AnyFamily}
+	}
+	pinned := svc.Spec.LoadBalancerIP
+	if pinned != "" && !slices.ContainsFunc(families, func(f ipam.Family) bool { return f.Matches(pinned) }) {
+		return nil, fmt.Errorf("spec.loadBalancerIP %s is not of the Service's IP family", pinned)
+	}
+	optional := svc.Spec.IPFamilyPolicy != nil && *svc.Spec.IPFamilyPolicy == corev1.IPFamilyPolicyPreferDualStack
+
+	var ips []string
+	for i, family := range families {
+		want := ""
+		if family.Matches(pinned) {
+			want = pinned
+		}
+		ip, err := r.allocator.AllocateFamily(key, svc.Annotations[poolAnnotation], want, family)
+		if err != nil {
+			if i > 0 && optional {
+				r.logger.Debug("second address family unavailable", "service", key, "err", err)
+				continue
+			}
+			return nil, err
+		}
+		ips = append(ips, ip)
+	}
+	r.allocator.Retain(key, ips)
+	return ips, nil
 }
 
 // refreshPoolStatuses re-patches every known pool's status counts. Called
@@ -390,11 +432,15 @@ func (r *Reconciler) patchFinalizers(ctx context.Context, svc *corev1.Service, f
 	return err
 }
 
-func (r *Reconciler) patchIngress(ctx context.Context, svc *corev1.Service, ip string) error {
+func (r *Reconciler) patchIngress(ctx context.Context, svc *corev1.Service, ips []string) error {
+	ingress := make([]map[string]interface{}, len(ips))
+	for i, ip := range ips {
+		ingress[i] = map[string]interface{}{"ip": ip}
+	}
 	patch, err := json.Marshal(map[string]interface{}{
 		"status": map[string]interface{}{
 			"loadBalancer": map[string]interface{}{
-				"ingress": []map[string]interface{}{{"ip": ip}},
+				"ingress": ingress,
 			},
 		},
 	})
@@ -409,13 +455,15 @@ func cacheKey(svc *corev1.Service) string {
 	return svc.Namespace + "/" + svc.Name
 }
 
-func ingressIPv4(svc *corev1.Service) string {
+// ingressAddresses returns the addresses in the Service's status, in order.
+func ingressAddresses(svc *corev1.Service) []string {
+	var ips []string
 	for _, ing := range svc.Status.LoadBalancer.Ingress {
 		if ing.IP != "" {
-			return ing.IP
+			ips = append(ips, ing.IP)
 		}
 	}
-	return ""
+	return ips
 }
 
 func containsString(ss []string, s string) bool {

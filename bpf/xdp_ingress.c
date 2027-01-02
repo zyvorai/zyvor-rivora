@@ -77,6 +77,22 @@ struct {
     __type(value, struct nat_reverse_val);
 } nat_reverse_map SEC(".maps");
 
+/* The client's own source port of a translated flow, keyed like nat_reverse_map (see
+ * RIVORA_NAT_PORT_TRIES). Shared with tc_nat by name. */
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, RIVORA_NAT_PORT_ENTRIES);
+    __type(key, struct nat_reverse_key);
+    __type(value, __u16);
+} nat_port_map SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, RIVORA_NAT_PORT_ENTRIES);
+    __type(key, struct nat_reverse_key6);
+    __type(value, __u16);
+} nat_port_map6 SEC(".maps");
+
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __uint(max_entries, 16);
@@ -411,6 +427,199 @@ static __always_inline int client_backend(void *map, const void *key, __u32 serv
         return -1;
     *out_backend_id = m.backend_id;
     return 0;
+}
+
+/* The n'th source port tried for a flow: its own, then a sequence from seed. Network order. */
+static __always_inline __u16 nat_candidate(__u16 cport, __u32 seed, int n)
+{
+    if (!n)
+        return cport;
+    return __builtin_bswap16((__u16)(1024 + (seed + (__u32)n * 7919u) % 64512u));
+}
+
+#define RIVORA_PORT_FREE  0
+#define RIVORA_PORT_MINE  1
+#define RIVORA_PORT_TAKEN 2
+
+/* Whether the reverse entry at rk (whose client_port is the port being tried) is free, this
+ * flow's (same VIP, same client port) or another's. */
+static __always_inline int nat_port_state4(const struct nat_reverse_key *rk, const struct nat_reverse_val *rv,
+                                           __u16 cport)
+{
+    struct nat_reverse_val *cur = bpf_map_lookup_elem(&nat_reverse_map, rk);
+    if (!cur)
+        return RIVORA_PORT_FREE;
+    if (cur->vip_addr != rv->vip_addr || cur->vip_port != rv->vip_port)
+        return RIVORA_PORT_TAKEN;
+    __u16 owner = rk->client_port;
+    if (cur->flags & RIVORA_NAT_CPORT) {
+        __u16 *own = bpf_map_lookup_elem(&nat_port_map, rk);
+        if (!own)
+            return RIVORA_PORT_TAKEN;
+        owner = *own;
+    }
+    return owner == cport ? RIVORA_PORT_MINE : RIVORA_PORT_TAKEN;
+}
+
+static __always_inline int nat_port_state6(const struct nat_reverse_key6 *rk, const struct nat_reverse_val6 *rv,
+                                           __u16 cport)
+{
+    struct nat_reverse_val6 *cur = bpf_map_lookup_elem(&nat_reverse_map6, rk);
+    if (!cur)
+        return RIVORA_PORT_FREE;
+    const __u32 *a = (const __u32 *)cur->vip_addr, *b = (const __u32 *)rv->vip_addr;
+    if (cur->vip_port != rv->vip_port || ((a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2]) | (a[3] ^ b[3])))
+        return RIVORA_PORT_TAKEN;
+    __u16 owner = rk->client_port;
+    if (cur->flags & RIVORA_NAT_CPORT) {
+        __u16 *own = bpf_map_lookup_elem(&nat_port_map6, rk);
+        if (!own)
+            return RIVORA_PORT_TAKEN;
+        owner = *own;
+    }
+    return owner == cport ? RIVORA_PORT_MINE : RIVORA_PORT_TAKEN;
+}
+
+/* The source port the backend is to see for the flow from cport, recording the reverse entry
+ * rv under it; 0 if every candidate belongs to another flow. A new connection (TCP SYN) takes the
+ * first port that is free or already its own. Any other packet looks for its own entry first, so
+ * that a translated connection does not move when an earlier port falls free. */
+static __attribute__((noinline)) int nat_claim4(struct nat_reverse_key *rk, struct nat_reverse_val *rv,
+                                                __u32 cport, __u32 seed, __u32 is_syn)
+{
+    if (!rk || !rv)
+        return 0;
+    const __u16 own = cport;
+    int chosen = -1;
+    rk->client_port = own;
+    int first = nat_port_state4(rk, rv, own);
+    if (first == RIVORA_PORT_MINE)
+        chosen = 0;
+    if (chosen < 0 && !is_syn) {
+#pragma unroll
+        for (int n = 1; n <= RIVORA_NAT_PORT_TRIES; n++) {
+            rk->client_port = nat_candidate(own, seed, n);
+            if (chosen < 0 && nat_port_state4(rk, rv, own) == RIVORA_PORT_MINE)
+                chosen = n;
+        }
+    }
+    if (chosen < 0) {
+#pragma unroll
+        for (int n = 0; n <= RIVORA_NAT_PORT_TRIES; n++) {
+            if (chosen >= 0)
+                continue;
+            rk->client_port = nat_candidate(own, seed, n);
+            int state = nat_port_state4(rk, rv, own);
+            if (state == RIVORA_PORT_MINE) {
+                chosen = n;
+            } else if (state == RIVORA_PORT_FREE) {
+                rv->flags = n ? rv->flags | RIVORA_NAT_CPORT : rv->flags & ~RIVORA_NAT_CPORT;
+                if (!bpf_map_update_elem(&nat_reverse_map, rk, rv, BPF_NOEXIST))
+                    chosen = n;
+            }
+        }
+    }
+    if (chosen < 0)
+        return 0;
+    rk->client_port = nat_candidate(own, seed, chosen);
+    if (chosen) {
+        rv->flags |= RIVORA_NAT_CPORT;
+        bpf_map_update_elem(&nat_port_map, rk, &own, BPF_ANY);
+    } else {
+        rv->flags &= ~RIVORA_NAT_CPORT;
+    }
+    bpf_map_update_elem(&nat_reverse_map, rk, rv, BPF_ANY);
+    return rk->client_port;
+}
+
+/* The source port the backend is to see for the flow from cport, recording the reverse entry
+ * rv under it; 0 if every candidate belongs to another flow. A new connection (TCP SYN) takes the
+ * first port that is free or already its own. Any other packet looks for its own entry first, so
+ * that a translated connection does not move when an earlier port falls free. */
+static __attribute__((noinline)) int nat_claim6(struct nat_reverse_key6 *rk, struct nat_reverse_val6 *rv,
+                                                __u32 cport, __u32 seed, __u32 is_syn)
+{
+    if (!rk || !rv)
+        return 0;
+    const __u16 own = cport;
+    int chosen = -1;
+    rk->client_port = own;
+    int first = nat_port_state6(rk, rv, own);
+    if (first == RIVORA_PORT_MINE)
+        chosen = 0;
+    if (chosen < 0 && !is_syn) {
+#pragma unroll
+        for (int n = 1; n <= RIVORA_NAT_PORT_TRIES; n++) {
+            rk->client_port = nat_candidate(own, seed, n);
+            if (chosen < 0 && nat_port_state6(rk, rv, own) == RIVORA_PORT_MINE)
+                chosen = n;
+        }
+    }
+    if (chosen < 0) {
+#pragma unroll
+        for (int n = 0; n <= RIVORA_NAT_PORT_TRIES; n++) {
+            if (chosen >= 0)
+                continue;
+            rk->client_port = nat_candidate(own, seed, n);
+            int state = nat_port_state6(rk, rv, own);
+            if (state == RIVORA_PORT_MINE) {
+                chosen = n;
+            } else if (state == RIVORA_PORT_FREE) {
+                rv->flags = n ? rv->flags | RIVORA_NAT_CPORT : rv->flags & ~RIVORA_NAT_CPORT;
+                if (!bpf_map_update_elem(&nat_reverse_map6, rk, rv, BPF_NOEXIST))
+                    chosen = n;
+            }
+        }
+    }
+    if (chosen < 0)
+        return 0;
+    rk->client_port = nat_candidate(own, seed, chosen);
+    if (chosen) {
+        rv->flags |= RIVORA_NAT_CPORT;
+        bpf_map_update_elem(&nat_port_map6, rk, &own, BPF_ANY);
+    } else {
+        rv->flags &= ~RIVORA_NAT_CPORT;
+    }
+    bpf_map_update_elem(&nat_reverse_map6, rk, rv, BPF_ANY);
+    return rk->client_port;
+}
+
+/* The source port a flow was already given, or cport if it has none. */
+static __attribute__((noinline)) int nat_claimed4(struct nat_reverse_key *rk, struct nat_reverse_val *rv,
+                                                  __u32 cport, __u32 seed)
+{
+    if (!rk || !rv)
+        return cport;
+    int port = cport;
+    int found = 0;
+#pragma unroll
+    for (int n = 0; n <= RIVORA_NAT_PORT_TRIES; n++) {
+        rk->client_port = nat_candidate(cport, seed, n);
+        if (!found && nat_port_state4(rk, rv, cport) == RIVORA_PORT_MINE) {
+            found = 1;
+            port = rk->client_port;
+        }
+    }
+    return port;
+}
+
+/* The source port a flow was already given, or cport if it has none. */
+static __attribute__((noinline)) int nat_claimed6(struct nat_reverse_key6 *rk, struct nat_reverse_val6 *rv,
+                                                  __u32 cport, __u32 seed)
+{
+    if (!rk || !rv)
+        return cport;
+    int port = cport;
+    int found = 0;
+#pragma unroll
+    for (int n = 0; n <= RIVORA_NAT_PORT_TRIES; n++) {
+        rk->client_port = nat_candidate(cport, seed, n);
+        if (!found && nat_port_state6(rk, rv, cport) == RIVORA_PORT_MINE) {
+            found = 1;
+            port = rk->client_port;
+        }
+    }
+    return port;
 }
 
 /* DSR: send the frame back out the interface it came in on, addressed to the backend. The
@@ -928,6 +1137,13 @@ static __always_inline int handle_v4_icmp(struct xdp_md *ctx, void *data, void *
     __u32 be_addr = be->addr;
     __u16 new_sport = (cfg->flags & RIVORA_SVC_RANGE) ? in_sport : be->port;
 
+    struct nat_reverse_key rk = {
+        .backend_addr = be_addr, .client_addr = in->daddr,
+        .backend_port = new_sport, .client_port = in_dport, .proto = in->protocol,
+    };
+    struct nat_reverse_val rv = {.vip_addr = vip_addr, .vip_port = in_sport};
+    __u16 new_dport = nat_claimed4(&rk, &rv, in_dport, rivora_hash5(vip_addr, 0, in_dport, in_sport, rk.proto));
+
     if ((void *)(iph + 1) > data_end)
         return XDP_PASS;
     csum_replace(&iph->check, &vip_addr, &be_addr, 4); /* the outer header: destination */
@@ -953,6 +1169,10 @@ static __always_inline int handle_v4_icmp(struct xdp_md *ctx, void *data, void *
     if (new_sport != in_sport) {
         csum_replace(&ic2->checksum, &in_sport, &new_sport, 2);
         ports2[0] = new_sport;
+    }
+    if (new_dport != in_dport) {
+        csum_replace(&ic2->checksum, &in_dport, &new_dport, 2);
+        ports2[1] = new_dport;
     }
     in2->saddr = be_addr;
     return XDP_PASS;
@@ -1108,6 +1328,21 @@ static __always_inline int handle_ipv4(struct xdp_md *ctx, void *data, void *dat
     __u16 old_dport = dport;
     /* A range VIP keeps the client's port; a single-port VIP goes to the backend's. */
     __u16 new_dport = (cfg->flags & RIVORA_SVC_RANGE) ? dport : be->port;
+    struct nat_reverse_key rk = {
+        .backend_addr = be->addr, .client_addr = iph->saddr,
+        .backend_port = new_dport, .client_port = sport, .proto = iph->protocol,
+    };
+    struct nat_reverse_val rv = {.vip_addr = old_daddr, .vip_port = old_dport};
+    if (cfg->flags & RIVORA_SVC_SNAT)
+        rv.flags = RIVORA_NAT_SNAT;
+    __u16 old_sport = sport;
+    __u16 new_sport = nat_claim4(&rk, &rv, sport, rivora_hash5(old_daddr, 0, sport, old_dport, iph->protocol),
+                                 is_first_syn);
+    if (!new_sport) {
+        bump_stats(RIVORA_STATS_GLOBAL, 0, 1);
+        return XDP_DROP; /* every source port the backend could see this flow from is in use */
+    }
+
     void *l4b = (void *)iph + (iph->ihl * 4);
 
     if (iph->protocol == IPPROTO_TCP_) {
@@ -1118,6 +1353,10 @@ static __always_inline int handle_ipv4(struct xdp_md *ctx, void *data, void *dat
         csum_replace(&t->check, &old_daddr, &new_daddr, 4);
         csum_replace(&t->check, &old_dport, &new_dport, 2);
         t->dest = new_dport;
+        if (new_sport != old_sport) {
+            csum_replace(&t->check, &old_sport, &new_sport, 2);
+            t->source = new_sport;
+        }
     } else {
         struct udphdr *u = l4b;
         if ((void *)(u + 1) > data_end)
@@ -1126,19 +1365,13 @@ static __always_inline int handle_ipv4(struct xdp_md *ctx, void *data, void *dat
         if (u->check != 0) { /* UDP checksum 0 means "unset", leave it */
             csum_replace(&u->check, &old_daddr, &new_daddr, 4);
             csum_replace(&u->check, &old_dport, &new_dport, 2);
+            if (new_sport != old_sport)
+                csum_replace(&u->check, &old_sport, &new_sport, 2);
         }
         u->dest = new_dport;
+        u->source = new_sport;
     }
     iph->daddr = new_daddr;
-
-    struct nat_reverse_key rk = {
-        .backend_addr = be->addr, .client_addr = iph->saddr,
-        .backend_port = new_dport, .client_port = sport, .proto = iph->protocol,
-    };
-    struct nat_reverse_val rv = {.vip_addr = old_daddr, .vip_port = old_dport};
-    if (cfg->flags & RIVORA_SVC_SNAT)
-        rv.flags = RIVORA_NAT_SNAT;
-    bpf_map_update_elem(&nat_reverse_map, &rk, &rv, BPF_ANY);
 
     /* Let the kernel's normal routing deliver to the (now real) backend
      * address — simplest correct path for v0.1's full-NAT mode. */
@@ -1214,6 +1447,14 @@ static __always_inline int handle_v6_icmp(struct xdp_md *ctx, void *data, void *
     __builtin_memcpy(be_addr, be->addr, 16);
     __u16 new_sport = (cfg->flags & RIVORA_SVC_RANGE) ? in_sport : be->port;
 
+    struct nat_reverse_key6 rk = {.backend_port = new_sport, .client_port = in_dport, .proto = ck.proto};
+    __builtin_memcpy(rk.backend_addr, be_addr, 16);
+    __builtin_memcpy(rk.client_addr, ck.saddr, 16);
+    struct nat_reverse_val6 rv = {.vip_port = in_sport};
+    __builtin_memcpy(rv.vip_addr, vip_addr, 16);
+    __u16 new_dport = nat_claimed6(&rk, &rv, in_dport,
+                                   rivora_hash5_v6(vip_addr, vip_addr, in_dport, in_sport, ck.proto));
+
     if ((void *)(iph + 1) > data_end)
         return XDP_PASS;
     struct rivora_icmp *ic2 = (void *)(iph + 1);
@@ -1232,6 +1473,10 @@ static __always_inline int handle_v6_icmp(struct xdp_md *ctx, void *data, void *
     if (new_sport != in_sport) {
         csum_replace(&ic2->checksum, &in_sport, &new_sport, 2);
         ports2[0] = new_sport;
+    }
+    if (new_dport != in_dport) {
+        csum_replace(&ic2->checksum, &in_dport, &new_dport, 2);
+        ports2[1] = new_dport;
     }
     __builtin_memcpy(&iph->daddr, be_addr, 16);
     __builtin_memcpy(&in2->saddr, be_addr, 16);
@@ -1428,6 +1673,21 @@ static __always_inline int handle_ipv6(struct xdp_md *ctx, void *data, void *dat
     __builtin_memcpy(new_daddr, be->addr, 16);
     __u16 old_dport = dport;
     __u16 new_dport = (cfg->flags & RIVORA_SVC_RANGE) ? dport : be->port;
+    struct nat_reverse_key6 rk = {.backend_port = new_dport, .client_port = sport, .proto = proto};
+    __builtin_memcpy(rk.backend_addr, be->addr, 16);
+    __builtin_memcpy(rk.client_addr, &iph->saddr, 16); /* saddr untouched by dest-NAT */
+    struct nat_reverse_val6 rv = {.vip_port = old_dport};
+    if (cfg->flags & RIVORA_SVC_SNAT)
+        rv.flags = RIVORA_NAT_SNAT;
+    __builtin_memcpy(rv.vip_addr, old_daddr, 16);
+    __u16 old_sport = sport;
+    __u16 new_sport = nat_claim6(&rk, &rv, sport,
+                                 rivora_hash5_v6(old_daddr, old_daddr, sport, old_dport, proto), is_first_syn);
+    if (!new_sport) {
+        bump_stats(RIVORA_STATS_GLOBAL, 0, 1);
+        return XDP_DROP; /* every source port the backend could see this flow from is in use */
+    }
+
     void *l4b = (void *)(iph + 1) + (w.off & 0xff);
 
     if (proto == IPPROTO_TCP_) {
@@ -1437,24 +1697,22 @@ static __always_inline int handle_ipv6(struct xdp_md *ctx, void *data, void *dat
         csum_replace(&t->check, old_daddr, new_daddr, 16);
         csum_replace(&t->check, &old_dport, &new_dport, 2);
         t->dest = new_dport;
+        if (new_sport != old_sport) {
+            csum_replace(&t->check, &old_sport, &new_sport, 2);
+            t->source = new_sport;
+        }
     } else {
         struct udphdr *u = l4b;
         if ((void *)(u + 1) > data_end)
             return XDP_PASS;
         csum_replace(&u->check, old_daddr, new_daddr, 16);
         csum_replace(&u->check, &old_dport, &new_dport, 2);
+        if (new_sport != old_sport)
+            csum_replace(&u->check, &old_sport, &new_sport, 2);
         u->dest = new_dport;
+        u->source = new_sport;
     }
     __builtin_memcpy(&iph->daddr, new_daddr, 16);
-
-    struct nat_reverse_key6 rk = {.backend_port = new_dport, .client_port = sport, .proto = proto};
-    __builtin_memcpy(rk.backend_addr, be->addr, 16);
-    __builtin_memcpy(rk.client_addr, &iph->saddr, 16); /* saddr untouched by dest-NAT */
-    struct nat_reverse_val6 rv = {.vip_port = old_dport};
-    if (cfg->flags & RIVORA_SVC_SNAT)
-        rv.flags = RIVORA_NAT_SNAT;
-    __builtin_memcpy(rv.vip_addr, old_daddr, 16);
-    bpf_map_update_elem(&nat_reverse_map6, &rk, &rv, BPF_ANY);
 
     return XDP_PASS;
 }

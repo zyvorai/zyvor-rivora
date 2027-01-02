@@ -137,6 +137,9 @@ _Static_assert(sizeof(struct service_config) == 16, "service_config ABI");
  * The mark must equal snat.Mark on the Go side. */
 #define RIVORA_NAT_SNAT 0x1
 #define RIVORA_SNAT_MARK 0x2000
+/* The client's source port was translated: the backend sees another one, and the reply's
+ * destination port is restored from nat_port_map (see nat_claim_port). */
+#define RIVORA_NAT_CPORT 0x2
 
 struct backend_info {
     __u32 addr;   /* network byte order */
@@ -267,6 +270,15 @@ struct addr6_key {
     __u8 addr[16];
 };
 _Static_assert(sizeof(struct addr6_key) == 16, "addr6_key ABI");
+
+/* Two VIPs that share a backend address and port, used from the same client address and source
+ * port, would reach the backend as one connection, and the reply would not say which VIP it is for.
+ * The second is given another source port. Its reverse entry carries RIVORA_NAT_CPORT, and
+ * nat_port_map, keyed like it, holds the client's own port. The port is picked from a fixed
+ * sequence for (VIP, client port), so the forward direction needs no table of its own: it walks the
+ * sequence and takes the entry that is its own. */
+#define RIVORA_NAT_PORT_TRIES 8
+#define RIVORA_NAT_PORT_ENTRIES 16384
 
 /* IPv4 fragment tracking. Only the first fragment of a datagram carries the L4 header,
  * so only it can be matched to a VIP and given a backend; the later fragments carry just
