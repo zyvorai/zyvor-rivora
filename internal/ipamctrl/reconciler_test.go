@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -235,4 +236,80 @@ func TestReconcileServiceNonManagedIsNoop(t *testing.T) {
 	if len(got.Finalizers) != 0 {
 		t.Errorf("expected no finalizer added to a non-managed Service, got %+v", got.Finalizers)
 	}
+}
+
+// reconciledIngress runs the reconcile of ns/name twice (finalizer, then address) and returns
+// the addresses in its status.
+func reconciledIngress(t *testing.T, r *Reconciler, name string) []string {
+	t.Helper()
+	ctx := context.Background()
+	var err error
+	for range 2 {
+		err = r.reconcileService(ctx, "ns/"+name)
+	}
+	if err != nil {
+		t.Logf("reconcile %s: %v", name, err)
+	}
+	svc, err := r.clientset.CoreV1().Services("ns").Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ingressAddresses(svc)
+}
+
+func TestServiceGetsAnAddressPerIPFamily(t *testing.T) {
+	const v4, v6 = corev1.IPv4Protocol, corev1.IPv6Protocol
+	require, prefer, single := corev1.IPFamilyPolicyRequireDualStack, corev1.IPFamilyPolicyPreferDualStack, corev1.IPFamilyPolicySingleStack
+	mixed := []string{"10.0.0.10", "2001:db8::10"}
+	for _, tc := range []struct {
+		name     string
+		pool     []string
+		policy   corev1.IPFamilyPolicy
+		families []corev1.IPFamily
+		pinned   string
+		before   []string // already in status
+		want     []string
+	}{
+		{name: "require-dual", pool: mixed, policy: require, families: []corev1.IPFamily{v4, v6}, want: mixed},
+		{name: "ipv6-first", pool: mixed, policy: require, families: []corev1.IPFamily{v6, v4}, want: []string{"2001:db8::10", "10.0.0.10"}},
+		{name: "ipv6-only-mixed-pool", pool: mixed, policy: single, families: []corev1.IPFamily{v6}, want: []string{"2001:db8::10"}},
+		{name: "require-without-ipv6", pool: mixed[:1], policy: require, families: []corev1.IPFamily{v4, v6}, want: nil},
+		{name: "prefer-without-ipv6", pool: mixed[:1], policy: prefer, families: []corev1.IPFamily{v4, v6}, want: mixed[:1]},
+		{name: "pinned-ipv6", pool: mixed, policy: require, families: []corev1.IPFamily{v4, v6}, pinned: "2001:db8::10", want: mixed},
+		{name: "gains-second", pool: mixed, policy: require, families: []corev1.IPFamily{v4, v6}, before: mixed[:1], want: mixed},
+		{name: "wrong-family-replaced", pool: mixed, policy: single, families: []corev1.IPFamily{v6}, before: mixed[:1], want: mixed[1:]},
+		{name: "downgraded", pool: mixed, policy: single, families: []corev1.IPFamily{v4}, before: mixed, want: mixed[:1]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := lbService(tc.name)
+			svc.Spec.IPFamilyPolicy, svc.Spec.IPFamilies, svc.Spec.LoadBalancerIP = &tc.policy, tc.families, tc.pinned
+			for _, ip := range tc.before {
+				svc.Status.LoadBalancer.Ingress = append(svc.Status.LoadBalancer.Ingress, corev1.LoadBalancerIngress{IP: ip})
+			}
+			dyn := newDynamicClient(addressPoolObj("default", tc.pool, true))
+			r, _, dynFactory, cancel := startSynced(t, dyn, svc)
+			defer cancel()
+			if err := r.reconcilePools(context.Background(), dynFactory); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.rebuildFromExistingServices(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			got := reconciledIngress(t, r, tc.name)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("ingress = %v, want %v", got, tc.want)
+			}
+			if _, assigned := r.allocator.Counts("default"); len(tc.want) > 0 && int(assigned) != len(tc.want) {
+				t.Errorf("%d addresses held, want %d", assigned, len(tc.want))
+			}
+		})
+	}
+}
+
+// ingressIPv4 is the first address in the status.
+func ingressIPv4(svc *corev1.Service) string {
+	if ips := ingressAddresses(svc); len(ips) > 0 {
+		return ips[0]
+	}
+	return ""
 }
