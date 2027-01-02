@@ -17,6 +17,10 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- Full NAT: with two VIPs sharing a backend address and port, a client using the same source port for both
+  broke the first connection. The second now reaches the backend from another source port. New pinned maps
+  `nat_port_map` and `nat_port_map6`; no existing map changes shape. An older `rivorad` does not restore such a
+  port, so translated connections break on a rollback.
 - `rivora-controller` gave a `LoadBalancer` Service one address whatever its IP families: `RequireDualStack`
   got IPv4 only, and an IPv6 Service on a mixed pool could get IPv4. It now assigns one per family in
   `spec.ipFamilies`, and replaces an address of a family the Service does not have. A `RequireDualStack`
