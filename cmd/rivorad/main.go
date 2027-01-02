@@ -46,6 +46,17 @@ import (
 
 var version = "dev"
 
+// nodeRouterID is the router-id, and so the IPv4 next hop, of a node that was
+// given none: its own address, which the Helm chart passes as $NODE_IP. One
+// value configured for a whole DaemonSet would make every node advertise the
+// same next hop. Empty when nodeIP is not IPv4.
+func nodeRouterID(nodeIP string) string {
+	if ip := net.ParseIP(nodeIP); ip != nil && ip.To4() != nil {
+		return nodeIP
+	}
+	return ""
+}
+
 func main() {
 	var (
 		configPath = flag.String("config", "/etc/rivora/config.yaml", "path to VIP/backend config (static-YAML mode; ignored with -kubernetes)")
@@ -185,7 +196,7 @@ func main() {
 				logger.Error("-bgp-config replaces -bgp, -bgp-asn, -bgp-router-id, -bgp-ipv6-next-hop and -bgp-peers; set one or the other")
 				os.Exit(1)
 			}
-			b, berr := config.LoadBGPWith(*bgpConfigFile, *bgpPeerRes)
+			b, berr := config.LoadBGPNode(*bgpConfigFile, *bgpPeerRes, nodeRouterID(os.Getenv("NODE_IP")))
 			if berr != nil {
 				logger.Error("load -bgp-config", "err", berr)
 				os.Exit(1)
@@ -197,6 +208,9 @@ func main() {
 			if perr != nil {
 				logger.Error("parse -bgp-peers", "err", perr)
 				os.Exit(1)
+			}
+			if *bgpRouterID == "" {
+				*bgpRouterID = nodeRouterID(os.Getenv("NODE_IP"))
 			}
 			cfg.BGP = config.BGP{
 				Enabled:     true,

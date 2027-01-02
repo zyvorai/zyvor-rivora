@@ -1093,6 +1093,12 @@ func LoadBGP(path string) (BGP, error) { return LoadBGPWith(path, false) }
 // LoadBGPWith is LoadBGP, where peersFromResources says peers will also arrive at run time, so the
 // file may list none.
 func LoadBGPWith(path string, peersFromResources bool) (BGP, error) {
+	return LoadBGPNode(path, peersFromResources, "")
+}
+
+// LoadBGPNode is LoadBGPWith for a file shared by several nodes: nodeRouterID
+// is used when the file sets no routerId.
+func LoadBGPNode(path string, peersFromResources bool, nodeRouterID string) (BGP, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return BGP{}, fmt.Errorf("read bgp config: %w", err)
@@ -1104,6 +1110,9 @@ func LoadBGPWith(path string, peersFromResources bool) (BGP, error) {
 		return BGP{}, fmt.Errorf("parse bgp config: %w", err)
 	}
 	doc.BGP.Enabled = true
+	if doc.BGP.RouterID == "" {
+		doc.BGP.RouterID = nodeRouterID
+	}
 	doc.BGP.PeersFromResources = peersFromResources
 	if err := doc.BGP.Validate(); err != nil {
 		return BGP{}, err

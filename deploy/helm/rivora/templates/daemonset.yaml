@@ -76,6 +76,11 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            # The BGP router-id and IPv4 next hop when bgp.routerId is empty.
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
           envFrom:
             - secretRef:
                 name: {{ include "rivora.fullname" . }}-rivorad
