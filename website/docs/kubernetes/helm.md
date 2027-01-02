@@ -101,6 +101,8 @@ checklist for a breaking one.
 
 ## Upgrading
 
+The full procedure, including rollback and version notes: [Upgrading](../operations/upgrading.md).
+
 1. Read the release notes and apply any changed CRDs (above).
 2. `helm upgrade` (or `rivora upgrade`). The DaemonSet rolls **one node at a time**; watch
    `kubectl rollout status daemonset/rivora-rivorad -n rivora-system`. Surviving nodes keep serving every VIP.
