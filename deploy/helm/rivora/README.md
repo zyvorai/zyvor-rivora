@@ -76,6 +76,8 @@ kubectl delete -f deploy/helm/rivora/crds/
 The OpenAPI description on `spec.addresses` documents IPv6 CIDRs/ranges and sparse `/64` allocation; keep that
 text in sync when changing IPAM. Field-by-field reference: the [CRD reference](../../../website/docs/kubernetes/crds.md).
 
+Upgrade procedure and version notes: [upgrade guide](../../../website/docs/operations/upgrading.md).
+
 ## Evolving the schema
 
 `AddressPool` ships a single version, `v1alpha1` (`served: true, storage:
