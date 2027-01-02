@@ -139,10 +139,6 @@ type backendState struct {
 	isV4         bool // which of backend_map/backend_map6 this ID lives in (v0.3)
 	probeHealthy bool // from internal/healthcheck's active TCP probes
 	draining     bool // from a Kubernetes reconciler's EndpointSlice terminating state (v0.2+)
-	// probe is how the health checker should check this backend, taken from the
-	// VIP that lists it. A backend shared by several VIPs is probed once, and
-	// config validation guarantees those VIPs agree, so any of them will do.
-	probe config.ProbeSpec
 	// mac is the backend's MAC as last given by a VIP that names one (DSR). A backend
 	// shared with a VIP that names none (full-NAT) must keep it: writing that VIP's empty
 	// MAC over it would leave the DSR VIP forwarding to 00:00:00:00:00:00.
@@ -529,7 +525,6 @@ func (d *Dataplane) upsertVIPLocked(spec config.VIP) error {
 		backendSetChanged = true
 	}
 
-	d.applyProbeLocked(entry, vip.HealthCheck)
 	d.restoreEjectedLocked(entry)
 
 	oldWeights := make(map[string]uint32, len(entry.vip.Backends))
@@ -618,17 +613,6 @@ func (d *Dataplane) Unclaimed() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return len(d.unclaimed)
-}
-
-// applyProbeLocked records probe as the health-check spec of every backend entry
-// lists, so a probe edit in the config (or a reload) reaches the checker on its
-// next Targets() call.
-func (d *Dataplane) applyProbeLocked(entry *serviceEntry, probe config.ProbeSpec) {
-	for _, id := range entry.backendIDs {
-		if st := d.backendStates[id]; st != nil {
-			st.probe = probe
-		}
-	}
 }
 
 // applyWeightOverrides returns spec with each operator-overridden backend's
@@ -1221,8 +1205,9 @@ func (d *Dataplane) Targets() []struct {
 		Probe   config.ProbeSpec
 	}, 0, len(d.backendStates))
 	udpOnly := d.udpOnlyBackendsLocked()
+	configured := d.configuredProbesLocked()
 	for id, st := range d.backendStates {
-		probe := st.probe
+		probe := configured[id]
 		// With nothing configured, a backend that only UDP VIPs list is probed over
 		// UDP: a TCP connect to a UDP port fails and would mark it down. One that a
 		// TCP VIP lists too (DNS) keeps the TCP connect.
@@ -1237,6 +1222,27 @@ func (d *Dataplane) Targets() []struct {
 		}{ID: id, Address: st.address, Port: st.port, Probe: probe})
 	}
 	return out
+}
+
+// configuredProbesLocked returns each backend's healthCheck. A backend is probed once however
+// many VIPs list it, so a VIP that sets none must not decide: otherwise a Service without a
+// ServicePolicy would override the probe of one that has it. Where several set one (config
+// validation keeps a static file's the same; two policies can differ), the VIP that sorts
+// first wins, so the choice does not move between calls.
+func (d *Dataplane) configuredProbesLocked() map[uint32]config.ProbeSpec {
+	probes := map[uint32]config.ProbeSpec{}
+	for _, key := range slices.Sorted(maps.Keys(d.services)) {
+		entry := d.services[key]
+		if entry.vip.HealthCheck == (config.ProbeSpec{}) {
+			continue
+		}
+		for _, id := range entry.backendIDs {
+			if _, taken := probes[id]; !taken {
+				probes[id] = entry.vip.HealthCheck
+			}
+		}
+	}
+	return probes
 }
 
 // udpOnlyBackendsLocked returns the backends that at least one UDP VIP, and no

@@ -17,6 +17,8 @@ Notable changes per release. How to move between releases:
 
 ### Fixed
 
+- A Service without a `ServicePolicy` that shared pods with one that had a `healthCheck` could replace that
+  probe with the default one, depending on which was reconciled last.
 - BGP in Kubernetes: `bgp.routerId`, also the IPv4 next hop, is one value for the whole DaemonSet, so every node
   advertised the same next hop. Left empty it is now each node's own address (it was refused before). If you
   set it in a multi-node cluster, remove it.
